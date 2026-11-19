@@ -42,8 +42,10 @@ pinned ports and alerts. The app and tray icons are the same mark in miniature.
   protocol and the owning process. This is the part a plain `netstat` run cannot
   show you.
 - **Tray menu** — status line (including how many pinned ports are down), open
-  window, pause/resume monitoring, start with Windows, quit. Closing the window
-  hides it to the tray instead of quitting.
+  window, pause/resume monitoring, start with Windows, quit. The count portion
+  refreshes every 30 seconds so the native menu is not rebuilt on every
+  snapshot; state changes still update immediately. Closing the window hides it
+  to the tray instead of quitting.
 - **Link between the two views** — click a process to see only the ports it owns;
   click a port to isolate its owner. An "All sockets" toggle adds established
   connections on top of listeners.

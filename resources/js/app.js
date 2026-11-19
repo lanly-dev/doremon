@@ -11,6 +11,11 @@
   const EVENT_LIMIT = 500;
   const EVENT_RENDER_LIMIT = 300;
   const ALERT_LIMIT = 100;
+  // The tray status line includes live counts, which change almost every
+  // snapshot. Rebuilding the native menu that often is wasteful and can pile
+  // up native tray work, so refresh the counts at most this often; state changes
+  // such as pause, alerts or pin counts still apply immediately.
+  const TRAY_STATUS_REFRESH_MS = 30000;
   const STATUS_HINT = 'Close the window to keep monitoring from the tray.';
   const isWindows = () => typeof NL_OS !== 'undefined' && NL_OS === 'Windows';
 
@@ -99,6 +104,10 @@
       processes: { key: 'cpuPct', dir: -1 },
     },
     traySignature: '',
+    trayShape: '',
+    trayUpdatedAt: 0,
+    trayBusy: false,
+    trayPending: false,
     hintTimer: null,
     scanner: { state: 'starting', detail: '' },
   };
@@ -758,14 +767,19 @@
 
   const countOf = (value, word) => value + ' ' + word + (value === 1 ? '' : 's');
 
+  function pinnedDownCount() {
+    return Array.from(state.pinned.values()).filter((entry) => entry.up === false).length;
+  }
+
   function pinnedStatusSuffix() {
     if (!state.pinned.size) return '';
-    const down = Array.from(state.pinned.values()).filter((entry) => entry.up === false).length;
+    const down = pinnedDownCount();
     return ' · ' + state.pinned.size + ' pinned' + (down ? ' (' + down + ' down)' : '');
   }
 
   async function updateTray() {
     const icon = state.unreadAlerts > 0 ? '/resources/icons/trayIconAlert.png' : '/resources/icons/trayIcon.png';
+    const pinnedDown = pinnedDownCount();
     const menu = [
       {
         id: 'status',
@@ -789,11 +803,41 @@
 
     const signature = JSON.stringify({ icon, menu });
     if (signature === state.traySignature) return;
+    if (state.trayBusy) {
+      // Keep the latest state-change request (pause, alert icon, etc.) even if
+      // a previous native update is still in flight.
+      state.trayPending = true;
+      return;
+    }
+
+    // The counts are the only part of the menu that changes on every snapshot.
+    // Keep the rest (icon, pause, autostart, pinned state, scanner error) on an
+    // immediate path, and let the counts refresh on a slow cadence.
+    const shape = JSON.stringify({
+      icon,
+      paused: state.paused,
+      autostart: state.autostart,
+      pinned: state.pinned.size,
+      pinnedDown,
+      scanner: state.scanner.state,
+    });
+    const now = Date.now();
+    if (shape === state.trayShape && now - state.trayUpdatedAt < TRAY_STATUS_REFRESH_MS) return;
+
+    state.trayBusy = true;
     try {
       await Neutralino.os.setTray({ icon, menuItems: menu });
       state.traySignature = signature;
     } catch (error) {
       Neutralino.debug.log('setTray failed: ' + ((error && error.message) || error), 'WARNING');
+    } finally {
+      state.trayShape = shape;
+      state.trayUpdatedAt = now;
+      state.trayBusy = false;
+      if (state.trayPending) {
+        state.trayPending = false;
+        updateTray();
+      }
     }
   }
 
