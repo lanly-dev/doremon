@@ -16,6 +16,16 @@
   // up native tray work, so refresh the counts at most this often; state changes
   // such as pause, alerts or pin counts still apply immediately.
   const TRAY_STATUS_REFRESH_MS = 30000;
+  // Neutralino's webview client does not reconnect after its WebSocket drops.
+  // The native tray keeps running, but tray clicks travel over that socket, so
+  // a stale client looks alive and silently ignores "Open Doremon". Probe a
+  // cheap native call and reload the window if the bridge stops answering.
+  const BRIDGE_CHECK_MS = 30000;
+  const BRIDGE_TIMEOUT_MS = 10000;
+  const RECONNECT_MIN_MS = 60000;
+  // Where the watchdog parks its findings until a live bridge can write them to
+  // the log file; see reportBridgeFailure().
+  const WATCHDOG_KEY = 'doremon.watchdog';
   const STATUS_HINT = 'Close the window to keep monitoring from the tray.';
   const isWindows = () => typeof NL_OS !== 'undefined' && NL_OS === 'Windows';
 
@@ -994,6 +1004,7 @@
   }
 
   async function quit() {
+    bridgeQuitting = true;
     try {
       await Scanner.stop();
     } catch (error) {
@@ -1080,6 +1091,147 @@
   }
 
   /* ------------------------------------------------------------------ wire */
+
+  /* ------------------------------------------------------------ connection */
+
+  let bridgeBusy = false;
+  let bridgeQuitting = false;
+  let bridgeLastOkAt = 0;
+  let bridgeLastOkPerf = 0;
+  let bridgeLastTickAt = 0;
+  let bridgeLastTickPerf = 0;
+  let bridgeChecks = 0;
+
+  function fmtMs(value) {
+    return value === null || value === undefined ? 'unknown' : value + 'ms';
+  }
+
+  // The socket is already dead when a probe times out, so Neutralino.debug.log
+  // (which travels over it) cannot record anything at that moment. Park the
+  // numbers in localStorage and write them to the log file from the reloaded
+  // window, which has a fresh bridge.
+  function recordBridgeLoss(source, tickGapMs, tickGapPerfMs) {
+    // A deliberate quit also closes the socket; that is not a lost bridge, and
+    // an existing record is the first failure, which is the one worth keeping
+    // (a close event can arrive right after the timeout that caused a reload).
+    if (bridgeQuitting) return;
+    const now = Date.now();
+    const sinceLastOkMs = bridgeLastOkAt ? now - bridgeLastOkAt : null;
+    const sinceLastOkPerfMs = bridgeLastOkPerf ? performance.now() - bridgeLastOkPerf : null;
+    const detail = {
+      source: source,
+      at: now,
+      sinceLastOkMs: sinceLastOkMs,
+      // Positive drift means the wall clock ran while the monotonic clock did
+      // not, which is what a machine suspend looks like from inside the page.
+      clockDriftMs:
+        sinceLastOkMs === null || sinceLastOkPerfMs === null
+          ? null
+          : sinceLastOkMs - sinceLastOkPerfMs,
+      tickGapMs: tickGapMs,
+      tickGapPerfMs: tickGapPerfMs,
+      checks: bridgeChecks,
+    };
+    try {
+      if (!localStorage.getItem(WATCHDOG_KEY)) {
+        localStorage.setItem(WATCHDOG_KEY, JSON.stringify(detail));
+      }
+    } catch (error) {
+      /* logging is best effort; recovery must still run */
+    }
+  }
+
+  function reportBridgeFailure() {
+    let detail = null;
+    try {
+      detail = JSON.parse(localStorage.getItem(WATCHDOG_KEY) || 'null');
+    } catch (error) {
+      return;
+    }
+    if (!detail || !detail.at) return;
+    const message =
+      'Bridge watchdog: ' +
+      (detail.source === 'timeout' ? 'probe timed out' : 'connection closed') +
+      ' at ' +
+      new Date(detail.at).toISOString() +
+      '; last successful check ' +
+      fmtMs(detail.sinceLastOkMs) +
+      ' earlier (' +
+      detail.checks +
+      ' checks since load); timer fired ' +
+      fmtMs(detail.tickGapMs) +
+      ' after the previous one (' +
+      BRIDGE_CHECK_MS +
+      'ms schedule), monotonic ' +
+      fmtMs(detail.tickGapPerfMs) +
+      '; clock drift ' +
+      fmtMs(detail.clockDriftMs);
+    Promise.resolve(Neutralino.debug.log(message, 'WARNING')).then(
+      () => {
+        try {
+          localStorage.removeItem(WATCHDOG_KEY);
+        } catch (error) {
+          /* ignore */
+        }
+      },
+      () => {
+        /* keep the record for the next reload */
+      }
+    );
+  }
+
+  // Reload rather than reconnect: Neutralino 6.10 keeps its socket private and
+  // refuses a second init(), so the page cannot open a fresh one itself.
+  function reloadForReconnect() {
+    const now = Date.now();
+    let last = 0;
+    try {
+      last = Number(sessionStorage.getItem('doremon.reconnectedAt')) || 0;
+    } catch (error) {
+      /* sessionStorage can be unavailable; a reload is still safe */
+    }
+    if (now - last < RECONNECT_MIN_MS) return;
+    try {
+      sessionStorage.setItem('doremon.reconnectedAt', String(now));
+    } catch (error) {
+      /* ignore */
+    }
+    location.reload();
+  }
+
+  function checkNativeBridge() {
+    if (bridgeBusy) return;
+    bridgeBusy = true;
+    const startedAt = Date.now();
+    const startedPerf = performance.now();
+    // How late this tick fired tells a suspended or frozen renderer (timers
+    // stop, then fire late) from an ordinary check against a dead socket.
+    const tickGapMs = bridgeLastTickAt ? startedAt - bridgeLastTickAt : null;
+    const tickGapPerfMs = bridgeLastTickPerf ? startedPerf - bridgeLastTickPerf : null;
+    bridgeLastTickAt = startedAt;
+    bridgeLastTickPerf = startedPerf;
+    let settled = false;
+    const timeout = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      bridgeBusy = false;
+      recordBridgeLoss('timeout', tickGapMs, tickGapPerfMs);
+      reloadForReconnect();
+    }, BRIDGE_TIMEOUT_MS);
+
+    const finish = () => {
+      // A rejected call still proves the socket is alive; only a timeout means
+      // the native bridge is gone.
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      bridgeBusy = false;
+      bridgeLastOkAt = Date.now();
+      bridgeLastOkPerf = performance.now();
+      bridgeChecks += 1;
+    };
+    Promise.resolve(Neutralino.window.isVisible()).then(finish, finish);
+  }
 
   function wireUi() {
     $('search').addEventListener('input', (event) => {
@@ -1217,11 +1369,12 @@
     Neutralino.events.on('trayMenuItemClicked', async (event) => {
       const id = (event.detail && event.detail.id) || '';
       if (id === 'show') {
-        await Neutralino.window.show();
         try {
+          if (await Neutralino.window.isMinimized()) await Neutralino.window.unminimize();
+          await Neutralino.window.show();
           await Neutralino.window.focus();
         } catch (error) {
-          /* focus is best-effort */
+          Neutralino.debug.log('Could not open the window: ' + ((error && error.message) || error), 'WARNING');
         }
       } else if (id === 'pause') {
         togglePause();
@@ -1230,6 +1383,11 @@
       } else if (id === 'quit') {
         quit();
       }
+    });
+
+    Neutralino.events.on('serverOffline', () => {
+      recordBridgeLoss('close event', null, null);
+      reloadForReconnect();
     });
 
     Neutralino.events.on('windowClose', () => {
@@ -1245,6 +1403,8 @@
 
   async function init() {
     Neutralino.init();
+    setInterval(checkNativeBridge, BRIDGE_CHECK_MS);
+    reportBridgeFailure();
     wireUi();
     await loadPrefs();
 
