@@ -206,7 +206,7 @@
     const title = up ? 'Pinned port opened' : 'Pinned port closed';
     const body = up ? label + ' is listening' + who : label + ' is no longer listening';
     flashStatus(title.replace('Pinned port', 'Pinned') + ': ' + body);
-    Neutralino.os.showNotification(title, body).catch(() => {});
+    Notifier.show(title, body);
     recordAlert('port', title, body);
   }
 
@@ -576,7 +576,7 @@
       const title = 'Many ' + group.name + ' processes';
       const body = group.count + ' instances are running — more than the ' + limit + ' allowed for one process name.';
       flashStatus(group.name + ': ' + group.count + ' instances (limit ' + limit + ')');
-      Neutralino.os.showNotification(title, body).catch(() => {});
+      Notifier.show(title, body);
       recordAlert('group', title, body);
     }
   }

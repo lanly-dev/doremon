@@ -55,7 +55,8 @@ pinned ports and alerts. The app and tray icons are the same mark in miniature.
 - **Pinned ports** — star a port in the Ports table and Doremon raises a desktop
   notification whenever that port starts or stops listening, whether or not the
   window is open. The `Pinned` filter shows only pinned ports and keeps
-  pinned-but-down ports visible, and pins are remembered across restarts.
+  pinned-but-down ports visible, and pins are remembered across restarts. On
+  Windows, clicking a notification brings the window back if it is hidden.
 
 ## Requirements
 

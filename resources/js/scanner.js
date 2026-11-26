@@ -7,10 +7,12 @@
 
 const Scanner = (() => {
   const SCRIPTS = {
-    Windows: 'native/scanner.ps1',
-    Darwin: 'native/scanner.sh',
-    Linux: 'native/scanner.sh',
+    Windows: { source: 'native/scanner.ps1', name: 'doremon-scanner.ps1' },
+    Darwin: { source: 'native/scanner.sh', name: 'doremon-scanner.sh' },
+    Linux: { source: 'native/scanner.sh', name: 'doremon-scanner.sh' },
   };
+
+  const script = () => SCRIPTS[ScriptRunner.platform()] || SCRIPTS.Linux;
 
   const handlers = {
     snapshot: () => {},
@@ -27,36 +29,15 @@ const Scanner = (() => {
   let stopRequested = false;
   let parentPid = 0;
 
-  const platform = () => (typeof NL_OS === 'string' && NL_OS) || 'Windows';
-
   function fail(message) {
     handlers.error(message);
   }
 
-  // Neutralino bundles resources, so the script is not necessarily on disk at
-  // run time. Fetch it over the app's own resource server, then drop a copy in
-  // the temp folder for the interpreter to execute.
-  async function materializeScript() {
-    const scriptUrl = '/' + (SCRIPTS[platform()] || SCRIPTS.Linux);
-    const response = await fetch(scriptUrl);
-    if (!response.ok) {
-      throw new Error('Scanner script unavailable (' + scriptUrl + ' → HTTP ' + response.status + ')');
-    }
-    const source = await response.text();
-    const tempDir = await Neutralino.os.getPath('temp');
-    const sep = tempDir.includes('\\') ? '\\' : '/';
-    const fileName = 'doremon-scanner' + (platform() === 'Windows' ? '.ps1' : '.sh');
-    const scriptPath = tempDir.replace(/[\\/]+$/, '') + sep + fileName;
-    await Neutralino.filesystem.writeFile(scriptPath, source);
-    return scriptPath;
-  }
-
   function buildCommand(scriptPath, intervalMs) {
-    const quoted = '"' + scriptPath + '"';
-    if (platform() === 'Windows') {
-      return 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' + quoted + ' -Interval ' + intervalMs + ' -Parent ' + parentPid;
-    }
-    return 'sh ' + quoted + ' ' + intervalMs + ' ' + parentPid;
+    const args = ScriptRunner.platform() === 'Windows'
+      ? ['-Interval', intervalMs, '-Parent', parentPid]
+      : [intervalMs, parentPid];
+    return ScriptRunner.command(scriptPath, args);
   }
 
   // The helper exits on its own if this process disappears (e.g. the app is
@@ -159,7 +140,8 @@ const Scanner = (() => {
     handlers.status('starting');
 
     try {
-      const scriptPath = await materializeScript();
+      const plan = script();
+      const scriptPath = await ScriptRunner.path(plan.source, plan.name);
       await resolveParentPid();
       const command = buildCommand(scriptPath, interval);
       proc = await Neutralino.os.spawnProcess(command);
