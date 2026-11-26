@@ -7,14 +7,16 @@
 # second copy of the app.
 #
 #   -Setup                              register the toast identity and protocol
+#   -Cleanup                            remove that registration again
 #   -Title64/-Body64 + -ParentPid       show one toast for that process
 #   -Raise <uri>                        show, restore and focus that window
 #
 # -Setup only writes keys under HKCU and one shortcut in the user's Start menu,
-# all owned by Doremon, and is idempotent.
+# all owned by Doremon, and is idempotent; -Cleanup removes exactly that.
 
 param(
   [switch]$Setup,
+  [switch]$Cleanup,
   [string]$Title64 = '',
   [string]$Body64 = '',
   [int]$ParentPid = 0,
@@ -171,6 +173,40 @@ public static class DoremonShortcut {
       $appId,
       $activator
     )
+    $out.WriteLine('OK')
+    exit 0
+  } catch {
+    $out.WriteLine('ERR:' + $_.Exception.Message)
+    exit 1
+  }
+}
+
+if ($Cleanup) {
+  try {
+    # Teardown for -Setup: exactly what it created, and nothing else. A piece
+    # that is already gone is not an error, so running this twice is harmless.
+    $protocolKey = 'HKCU:\Software\Classes\' + $scheme
+    if (Test-Path -LiteralPath $protocolKey) {
+      Remove-Item -LiteralPath $protocolKey -Recurse -Force
+    }
+
+    $toastParent = 'HKCU:\Software\Classes\AppUserModelId'
+    $toastKey = $toastParent + '\' + $appId
+    if (Test-Path -LiteralPath $toastKey) {
+      Remove-Item -LiteralPath $toastKey -Recurse -Force
+    }
+    # -Setup has to create the shared AppUserModelId container; drop it again
+    # only when nothing else has registered there.
+    if ((Test-Path -LiteralPath $toastParent) -and -not (Get-ChildItem -LiteralPath $toastParent)) {
+      Remove-Item -LiteralPath $toastParent -Force
+    }
+
+    $programs = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
+    $shortcut = Join-Path $programs 'Doremon.lnk'
+    if (Test-Path -LiteralPath $shortcut) {
+      Remove-Item -LiteralPath $shortcut -Force
+    }
+
     $out.WriteLine('OK')
     exit 0
   } catch {

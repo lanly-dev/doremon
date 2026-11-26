@@ -124,6 +124,31 @@ it), press `Win+R`, run `shell:startup`, and drop the shortcut into the folder
 that opens. Startup entries are per user; `shell:common startup` (as
 administrator) covers every account.
 
+## Notification registration
+
+Windows only shows a clickable toast for an app that has an identity, so the
+first notification Doremon raises registers three things for the current user:
+the `doremon:` URL protocol, whose command carries the PID of the window to
+raise; an `app.doremon` AppUserModelID entry with the display name and icon; and
+a `Doremon.lnk` shortcut in the Start-menu Programs folder carrying that ID plus
+a toast activator CLSID. Clicking the toast opens the protocol, which shows and
+focuses the Doremon window that is already running, so no second copy starts.
+
+This is the only part of Doremon that writes outside its own directory, so it
+has a teardown:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File resources\native\notify.ps1 -Cleanup
+```
+
+`-Cleanup` removes the protocol key, the AppUserModelID key (and the container,
+when -Setup created it and nothing else has registered there) and the shortcut,
+prints `OK` whether or not they were still present, and is safe to run twice. A
+packaged build runs its own copy of the helper from
+`%LOCALAPPDATA%\Doremon\native\`, so tear an installed app down by running the
+same switch against that file. Toasts already in the Notification Center stop
+activating once the protocol is gone.
+
 ## Using it
 
 | Action | Result |
