@@ -157,28 +157,6 @@ public static class DoremonShortcut {
     Marshal.FreeCoTaskMem(idValue.pointer);
     Marshal.FreeCoTaskMem(guidMemory);
   }
-
-  // "appId|clsid", or "-" for a value that is missing.
-  public static string Read(string lnk) {
-    IShellLinkW link = NewLink();
-    ((IPersistFile)link).Load(lnk, 0);
-    IPropertyStore store = (IPropertyStore)link;
-
-    string id = "-";
-    PropertyKey idKey = AppIdKey();
-    PropVariant idValue;
-    store.GetValue(ref idKey, out idValue);
-    if (idValue.vt == 31 && idValue.pointer != IntPtr.Zero) { id = Marshal.PtrToStringUni(idValue.pointer); }
-
-    string clsid = "-";
-    PropertyKey clsidKey = ActivatorKey();
-    PropVariant clsidValue;
-    store.GetValue(ref clsidKey, out clsidValue);
-    if (clsidValue.vt == 72 && clsidValue.pointer != IntPtr.Zero) {
-      clsid = Marshal.PtrToStructure<Guid>(clsidValue.pointer).ToString();
-    }
-    return id + "|" + clsid;
-  }
 }
 '@
 

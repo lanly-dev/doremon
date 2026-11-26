@@ -7,8 +7,6 @@
 // "OK" / "ERR:<message>" contract the short-lived helpers share.
 
 const ScriptRunner = (() => {
-  const copies = {};
-
   const platform = () => (typeof NL_OS === 'string' && NL_OS) || 'Windows';
 
   function join(dir, name) {
@@ -16,11 +14,11 @@ const ScriptRunner = (() => {
     return dir.replace(/[\\/]+$/, '') + sep + name;
   }
 
-  // Temp is fine for a helper that runs straight away. `stable` keeps the copy
-  // outside it for a handler something else may run long after this session
-  // has moved on, where temp cleanup would otherwise take the script with it.
-  async function folder(stable) {
-    if (stable) {
+  // Temp suits a helper this session runs straight away. `durable` is for a
+  // path something else may run much later — the toast protocol handler that
+  // lives in the registry — where temp cleanup would take the script with it.
+  async function folder(durable) {
+    if (durable) {
       const local = await Neutralino.os.getEnv('LOCALAPPDATA').catch(() => '');
       if (local) {
         const dir = join(join(local, 'Doremon'), 'native');
@@ -31,17 +29,17 @@ const ScriptRunner = (() => {
     return Neutralino.os.getPath('temp');
   }
 
-  async function path(source, name, stable) {
-    if (copies[name]) return copies[name];
+  // Written on every call, so a copy that has since disappeared is simply
+  // remade instead of failing until the app restarts.
+  async function path(source, name, options = {}) {
     const url = '/' + source;
     const response = await fetch(url);
     if (!response.ok) {
       throw new Error('Helper script unavailable (' + url + ' → HTTP ' + response.status + ')');
     }
     const text = await response.text();
-    const target = join(await folder(stable), name);
+    const target = join(await folder(options.durable), name);
     await Neutralino.filesystem.writeFile(target, text);
-    copies[name] = target;
     return target;
   }
 
@@ -54,9 +52,9 @@ const ScriptRunner = (() => {
     return head + quoted + tail;
   }
 
-  async function run(options) {
-    const scriptPath = await path(options.source, options.name, options.stable);
-    const result = await Neutralino.os.execCommand(command(scriptPath, options.args));
+  async function run({ source, name, args, durable }) {
+    const scriptPath = await path(source, name, { durable });
+    const result = await Neutralino.os.execCommand(command(scriptPath, args));
     const stdout = String(result.stdOut || '').trim();
     if (result.exitCode !== 0 || stdout.indexOf('ERR:') === 0) {
       const message =

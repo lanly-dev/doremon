@@ -6,13 +6,13 @@
 // any failure in the helper, fall back to the built-in notification.
 
 const Notifier = (() => {
-  const SCRIPT = 'native/notify.ps1';
-  const NAME = 'notify.ps1';
+  const SCRIPT = { source: 'native/notify.ps1', name: 'notify.ps1' };
   let setup = null;
 
   // The protocol handler Windows runs on a click is registered against this
-  // copy, so it has to survive temp cleanup between sessions.
-  const call = (args) => ScriptRunner.run({ source: SCRIPT, name: NAME, args, stable: true });
+  // copy, so it has to live where temp cleanup does not reach.
+  const call = (args) =>
+    ScriptRunner.run({ source: SCRIPT.source, name: SCRIPT.name, args, durable: true });
 
   // Base64 keeps titles and bodies off the command line, where quotes and
   // newlines would otherwise have to be escaped twice over.
