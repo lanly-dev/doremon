@@ -22,7 +22,10 @@ const ScriptRunner = (() => {
       const local = await Neutralino.os.getEnv('LOCALAPPDATA').catch(() => '');
       if (local) {
         const dir = join(join(local, 'Doremon'), 'native');
-        await Neutralino.filesystem.createDirectory(dir);
+        // createDirectory throws when the directory already exists, and this one
+        // is meant to outlive the session, so create it only when it is missing.
+        const exists = await Neutralino.filesystem.getStats(dir).then(() => true).catch(() => false);
+        if (!exists) await Neutralino.filesystem.createDirectory(dir);
         return dir;
       }
     }
