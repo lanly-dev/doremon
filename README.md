@@ -134,19 +134,23 @@ a `Doremon.lnk` shortcut in the Start-menu Programs folder carrying that ID plus
 a toast activator CLSID. Clicking the toast opens the protocol, which shows and
 focuses the Doremon window that is already running, so no second copy starts.
 
-This is the only part of Doremon that writes outside its own directory, so it
-has a teardown:
+The registration lives outside the app's own directory and is created
+automatically, so it has a teardown:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File resources\native\notify.ps1 -Cleanup
 ```
 
 `-Cleanup` removes the protocol key, the AppUserModelID key (and the container,
-when -Setup created it and nothing else has registered there) and the shortcut,
-prints `OK` whether or not they were still present, and is safe to run twice. A
-packaged build runs its own copy of the helper from
-`%LOCALAPPDATA%\Doremon\native\`, so tear an installed app down by running the
-same switch against that file. Toasts already in the Notification Center stop
+when -Setup created it and nothing else has registered there), the shortcut and
+the helper copy in `%LOCALAPPDATA%\Doremon\native\`, with that folder and
+`Doremon` above it once they are empty. It prints `OK` whether or not the pieces
+were still present, so running it twice is harmless. Registration and teardown
+are both per user. A packaged build runs its own copy of the helper from that
+folder, so tear an installed app down by running the same switch against that
+file: it removes the copy it is running from too. Quit Doremon first: a running
+app rewrites that copy on its next notification, so cleaning up a running app
+can leave the file behind. Toasts already in the Notification Center stop
 activating once the protocol is gone.
 
 ## Using it

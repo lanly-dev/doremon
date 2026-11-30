@@ -7,12 +7,13 @@
 # second copy of the app.
 #
 #   -Setup                              register the toast identity and protocol
-#   -Cleanup                            remove that registration again
+#   -Cleanup                            remove the registration and its files
 #   -Title64/-Body64 + -ParentPid       show one toast for that process
 #   -Raise <uri>                        show, restore and focus that window
 #
 # -Setup only writes keys under HKCU and one shortcut in the user's Start menu,
-# all owned by Doremon, and is idempotent; -Cleanup removes exactly that.
+# all owned by Doremon, and is idempotent; -Cleanup removes that, plus the copy
+# of this script the protocol handler runs from %LOCALAPPDATA%\Doremon\native.
 
 param(
   [switch]$Setup,
@@ -183,8 +184,9 @@ public static class DoremonShortcut {
 
 if ($Cleanup) {
   try {
-    # Teardown for -Setup: exactly what it created, and nothing else. A piece
-    # that is already gone is not an error, so running this twice is harmless.
+    # Teardown for -Setup: exactly what it created, plus the helper copy the
+    # handler runs, and nothing else. A piece that is already gone is not an
+    # error, so running this twice is harmless.
     $protocolKey = 'HKCU:\Software\Classes\' + $scheme
     if (Test-Path -LiteralPath $protocolKey) {
       Remove-Item -LiteralPath $protocolKey -Recurse -Force
@@ -205,6 +207,22 @@ if ($Cleanup) {
     $shortcut = Join-Path $programs 'Doremon.lnk'
     if (Test-Path -LiteralPath $shortcut) {
       Remove-Item -LiteralPath $shortcut -Force
+    }
+
+    # The protocol handler runs the durable copy of this script, so remove it too,
+    # then the folders only when they are left empty. -Force makes hidden entries
+    # count, or Remove-Item would be handed a folder it cannot delete.
+    # Path must match ScriptRunner.folder(durable) and SCRIPT.name in notifier.js.
+    $data = Join-Path $env:LOCALAPPDATA 'Doremon'
+    $native = Join-Path $data 'native'
+    $copy = Join-Path $native 'notify.ps1'
+    if (Test-Path -LiteralPath $copy) {
+      Remove-Item -LiteralPath $copy -Force
+    }
+    foreach ($dir in @($native, $data)) {
+      if ((Test-Path -LiteralPath $dir) -and -not (Get-ChildItem -LiteralPath $dir -Force)) {
+        Remove-Item -LiteralPath $dir -Force
+      }
     }
 
     $out.WriteLine('OK')
