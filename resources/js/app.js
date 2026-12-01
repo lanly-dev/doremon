@@ -744,20 +744,30 @@
   }
 
   // Showing the window is what marks the Alerts tab read; hiding it must not.
+  // Every transition advances visibilityEpoch so an in-flight native probe that
+  // started before a show or hide cannot apply its stale answer afterwards.
+  let visibilityEpoch = 0;
+  let hideEpoch = 0;
+
   function setWindowVisible(visible) {
+    visibilityEpoch += 1;
     state.windowVisible = Boolean(visible);
-    if (state.windowVisible && state.tab === 'alerts') markAlertsRead();
+    if (!state.windowVisible) hideEpoch += 1;
+    if (state.windowVisible) markAlertsRead();
   }
 
   // The native window is the only reliable source for this: WebView2 keeps
-  // reporting the page as visible after the window is hidden to the tray. Keep
-  // the previous value when the probe fails so a hidden window is never
-  // mistaken for a visible one.
+  // reporting the page as visible after the window is hidden to the tray. A
+  // probe only counts if no newer transition happened while it was in flight;
+  // a failed probe fails closed, because marking hidden alerts read is worse
+  // than leaving them unread until the next event.
   async function syncWindowVisibility() {
+    const epoch = visibilityEpoch;
     try {
-      setWindowVisible(await Neutralino.window.isVisible());
+      const visible = await Neutralino.window.isVisible();
+      if (visibilityEpoch === epoch) setWindowVisible(visible);
     } catch (error) {
-      /* keep the last known value */
+      if (visibilityEpoch === epoch) setWindowVisible(false);
     }
   }
 
@@ -765,12 +775,16 @@
   // focus/restore still keep external changes (such as the toast protocol
   // handler) in sync separately.
   async function showWindow() {
+    const hiddenBefore = hideEpoch;
     try {
       if (await Neutralino.window.isMinimized()) await Neutralino.window.unminimize();
       await Neutralino.window.show();
-      // The window is on screen even if another window keeps the focus.
-      setWindowVisible(true);
-      await Neutralino.window.focus();
+      // A hide that lands while show() is in flight must win. The window is on
+      // screen even if another window keeps the focus.
+      if (hideEpoch === hiddenBefore) {
+        setWindowVisible(true);
+        await Neutralino.window.focus();
+      }
     } catch (error) {
       Neutralino.debug.log('Could not open the window: ' + ((error && error.message) || error), 'WARNING');
     }
@@ -1393,6 +1407,7 @@
       if (settled) return;
       settled = true;
       bridgeBusy = false;
+      setWindowVisible(false);
       recordBridgeLoss('timeout', tickGapMs, tickGapPerfMs);
       reloadForReconnect();
     }, BRIDGE_TIMEOUT_MS);
@@ -1408,14 +1423,28 @@
       bridgeLastOkPerf = performance.now();
       bridgeChecks += 1;
     };
+    const visibilityAtStart = visibilityEpoch;
     Promise.resolve(Neutralino.window.isVisible())
-      .then((visible) => {
-        // The probe is also the safety net for a missed windowShow/windowHide
-        // or a rejected start-up probe: it keeps the read rule on native truth.
-        setWindowVisible(visible);
+      .then(
+        (visible) => {
+          if (settled) return;
+          // The probe is also the safety net for a missed windowShow/windowHide
+          // or a rejected start-up probe. Ignore an answer that predates a newer
+          // transition, and fail closed if the probe itself failed.
+          if (visibilityEpoch === visibilityAtStart) setWindowVisible(visible);
+          finish();
+        },
+        () => {
+          if (settled) return;
+          if (visibilityEpoch === visibilityAtStart) setWindowVisible(false);
+          finish();
+        }
+      )
+      .catch(() => {
+        if (settled) return;
+        if (visibilityEpoch === visibilityAtStart) setWindowVisible(false);
         finish();
-      }, finish)
-      .catch(finish);
+      });
   }
 
   function wireUi() {
@@ -1579,10 +1608,13 @@
     // The toast protocol handler raises the window with the Win32 ShowWindow,
     // outside Neutralino's window API. Focus and restore events cover that path
     // even if it does not emit windowShow.
-    Neutralino.events.on('windowFocus', () => setWindowVisible(true));
-    Neutralino.events.on('windowRestore', () => setWindowVisible(true));
+    const markWindowVisible = () => setWindowVisible(true);
+    Neutralino.events.on('windowFocus', markWindowVisible);
+    Neutralino.events.on('windowRestore', markWindowVisible);
+    // A page visibility change can arrive without a matching window event, so
+    // reconcile with native visibility instead of trusting the page.
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') markAlertsRead();
+      if (document.visibilityState === 'visible') syncWindowVisibility();
     });
   }
 
