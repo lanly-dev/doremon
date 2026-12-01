@@ -11,6 +11,18 @@
 interval="${1:-2000}"
 parent="${2:-0}"
 
+# One scanner per app instance. A page reload creates a new JavaScript context
+# that cannot see the previous helper, so each helper claims a lock named after
+# the app's PID. A newer helper overwrites the lock; the older one sees the new
+# token and exits. Keying by parent keeps two Doremon windows independent.
+lock="${TMPDIR:-/tmp}/doremon-scanner-$parent.lock"
+token="$$-$(date +%s)"
+
+lock_token() { sed -n '1p' "$lock" 2>/dev/null; }
+lock_pid() { sed -n '2p' "$lock" 2>/dev/null; }
+owns_lock() { [ "$(lock_token)" = "$token" ]; }
+write_lock() { printf '%s\n%s\n' "$token" "$$" > "$lock" 2>/dev/null; }
+
 case "$(uname -s)" in
   Darwin) os_name=mac ;;
   *) os_name=linux ;;
@@ -106,7 +118,36 @@ scan_sockets() {
     }'
 }
 
+old_pid=$(lock_pid)
+case "$old_pid" in
+  ''|*[!0-9]*) old_pid= ;;
+esac
+write_lock
+if ! owns_lock; then
+  # A stale handle can block the write; removing the file also tells any old
+  # reader that it no longer owns the lock.
+  rm -f "$lock" 2>/dev/null
+  write_lock
+fi
+owns_lock || exit 0
+i=0
+while [ -n "$old_pid" ] && [ "$old_pid" -ne $$ ] && kill -0 "$old_pid" 2>/dev/null && [ "$i" -lt 20 ]; do
+  sleep 0.1
+  i=$((i + 1))
+done
+if [ -n "$old_pid" ] && [ "$old_pid" -ne $$ ] && kill -0 "$old_pid" 2>/dev/null; then
+  # A previous helper can be stuck writing to a pipe whose reader is gone.
+  # Validate that it is a scanner before terminating it.
+  old_cmd=$(ps -p "$old_pid" -o args= 2>/dev/null)
+  case "$old_cmd" in
+    *scanner.sh*) kill "$old_pid" 2>/dev/null ;;
+  esac
+  sleep 0.5
+fi
+owns_lock || exit 0
+
 while :; do
+  owns_lock || exit 0
   # Exit when the app is gone, so a quit app cannot leave this scanner polling forever.
   if [ "$parent" -gt 0 ] 2>/dev/null && ! kill -0 "$parent" 2>/dev/null; then exit 0; fi
 
@@ -119,5 +160,14 @@ while :; do
   elapsed=$(($(now_ms) - started))
   wait_ms=$((interval - elapsed))
   [ "$wait_ms" -lt 250 ] && wait_ms=250
-  sleep "$(awk -v ms="$wait_ms" 'BEGIN { printf "%.3f", ms / 1000 }')"
+  # Check ownership while waiting so a takeover does not have to wait a whole
+  # interval (the old helper may be sleeping when the new page starts).
+  remaining=$wait_ms
+  while [ "$remaining" -gt 0 ]; do
+    owns_lock || exit 0
+    step=250
+    [ "$remaining" -lt 250 ] && step=$remaining
+    sleep "$(awk -v ms="$step" 'BEGIN { printf "%.3f", ms / 1000 }')"
+    remaining=$((remaining - step))
+  done
 done

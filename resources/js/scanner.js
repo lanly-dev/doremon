@@ -174,6 +174,13 @@ const Scanner = (() => {
   function init(options) {
     Object.assign(handlers, options || {});
 
+    // A reload throws away this module's process handle but leaves the spawned
+    // helper running. Ask it to exit on unload; the helper's own per-app lock
+    // makes the next page's scanner take over even if this call cannot finish.
+    window.addEventListener('pagehide', () => {
+      stop({ silent: true }).catch(() => {});
+    });
+
     Neutralino.events.on('spawnedProcess', (event) => {
       const detail = event.detail || {};
       if (!proc || detail.id !== proc.id) return;

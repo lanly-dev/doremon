@@ -18,6 +18,63 @@ try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } 
 $cores = [Environment]::ProcessorCount
 $clean = "`r`n`t"
 
+# One scanner per app instance. A page reload creates a new JavaScript context
+# that cannot see the previous helper, so each helper claims a lock named after
+# the app's PID. A newer helper overwrites the lock; the older one sees the new
+# token and exits. Keying by parent keeps two Doremon windows independent.
+$lockPath = Join-Path ([System.IO.Path]::GetTempPath()) "doremon-scanner-$Parent.lock"
+$session = [guid]::NewGuid().ToString('N')
+
+function Read-ScannerLock {
+  try {
+    if (-not (Test-Path -LiteralPath $lockPath)) { return $null }
+    # Allow the writer to replace the file while this read is open; the read is
+    # brief, and denying write here turns a takeover into a failed claim.
+    $share = [System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete
+    $stream = [System.IO.File]::Open($lockPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, $share)
+    try {
+      $reader = New-Object System.IO.StreamReader($stream)
+      $text = $reader.ReadToEnd()
+    } finally {
+      if ($reader) { $reader.Dispose() } else { $stream.Dispose() }
+    }
+    $lines = $text -split "`r?`n"
+    if ($lines.Count -lt 2) { return $null }
+    return @{ token = [string]$lines[0]; pid = [int]$lines[1] }
+  } catch { return $null }
+}
+
+function Write-ScannerLock {
+  for ($attempt = 0; $attempt -lt 10; $attempt++) {
+    try {
+      [System.IO.File]::WriteAllText($lockPath, "$session`n$PID`n")
+      return $true
+    } catch {
+      Start-Sleep -Milliseconds 100
+    }
+  }
+  return $false
+}
+
+function Test-ScannerOwner {
+  $lock = Read-ScannerLock
+  return ($null -ne $lock -and $lock.token -eq $session)
+}
+
+# A previous helper can be stuck writing a snapshot to a pipe whose reader is
+# gone. It cannot observe the lock in that state, so terminate it once the
+# cooperative grace period expires. Validate first: a stale lock can name a PID
+# that Windows has since reused for an unrelated process.
+function Stop-PreviousScanner([int]$procId) {
+  if ($procId -le 0 -or $procId -eq $PID) { return }
+  $info = Get-CimInstance Win32_Process -Filter "ProcessId=$procId" -ErrorAction SilentlyContinue
+  if (-not $info) { return }
+  if ($info.Name -ne 'powershell.exe') { return }
+  if ($info.CommandLine -notlike '*scanner.ps1*') { return }
+  if ($info.CommandLine -notlike "*-Parent $Parent*") { return }
+  Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue
+}
+
 # Resolve an executable path without touching Process.MainModule, which is very
 # slow when called for every process every tick. PROCESS_QUERY_LIMITED_
 # INFORMATION works for most user processes; protected ones fail and fall back
@@ -102,9 +159,43 @@ function Emit([string]$line) {
   $out.Flush()
 }
 
+$previous = Read-ScannerLock
+if (-not (Write-ScannerLock)) {
+  # A reader with a stale sharing mode can block the write; removing the file
+  # also makes that reader observe that it no longer owns the lock.
+  Remove-Item -LiteralPath $lockPath -Force -ErrorAction SilentlyContinue
+  if (-not (Write-ScannerLock)) {
+    [Console]::Error.WriteLine('ERR: could not claim the scanner lock')
+    exit 1
+  }
+}
+if ($null -ne $previous -and $previous.pid -gt 0 -and $previous.pid -ne $PID) {
+  # Prefer a cooperative handoff: the previous helper checks the lock between
+  # snapshots and exits on its own.
+  $deadline = [DateTime]::UtcNow.AddSeconds(2)
+  while ([DateTime]::UtcNow -lt $deadline) {
+    if (-not (Get-Process -Id $previous.pid -ErrorAction SilentlyContinue)) { break }
+    Start-Sleep -Milliseconds 100
+  }
+  if (Get-Process -Id $previous.pid -ErrorAction SilentlyContinue) {
+    Stop-PreviousScanner $previous.pid
+    Start-Sleep -Milliseconds 500
+  }
+}
+if (-not (Test-ScannerOwner)) { exit }
+
 while ($true) {
+  if (-not (Test-ScannerOwner)) { exit }
   # Exit when the app is gone, so a force-killed app cannot leave this scanner polling forever.
   if ($Parent -gt 0 -and -not (Get-Process -Id $Parent -ErrorAction SilentlyContinue)) { exit }
+
+  # The CIM network queries and the NetTCPIP module leave native allocations and
+  # handles that the managed heap does not account for; without a collection the
+  # process climbs past 240 MB within minutes. Collect between snapshots, in the
+  # idle window, so the pause is not charged to a snapshot's own timing.
+  [GC]::Collect()
+  [GC]::WaitForPendingFinalizers()
+  [GC]::Collect()
 
   $started = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
   Emit "BEGIN`t$started`t$cores"
@@ -143,5 +234,13 @@ while ($true) {
   $elapsed = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $started
   $wait = $Interval - $elapsed
   if ($wait -lt 250) { $wait = 250 }
-  Start-Sleep -Milliseconds $wait
+  # Check ownership while waiting so a takeover does not have to wait a whole
+  # interval (the old helper may be sleeping when the new page starts).
+  $remaining = $wait
+  while ($remaining -gt 0) {
+    if (-not (Test-ScannerOwner)) { exit }
+    $step = [Math]::Min(250, $remaining)
+    Start-Sleep -Milliseconds $step
+    $remaining -= $step
+  }
 }
