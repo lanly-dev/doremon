@@ -7,7 +7,10 @@
 (() => {
   const $ = (id) => document.getElementById(id);
 
-  const PREFS_KEY = 'doremon.prefs';
+  // Neutralino only accepts storage keys matching ^[a-zA-Z-_0-9]{1,50}$, so the
+  // old dotted key was rejected on every read and write: settings, pins and
+  // alerts never persisted. Keep this key dot-free.
+  const PREFS_KEY = 'doremon-prefs';
   const EVENT_LIMIT = 500;
   const EVENT_RENDER_LIMIT = 300;
   const ALERT_LIMIT = 100;
@@ -92,9 +95,13 @@
     eventSeq: 0,
     eventCount: 0,
     // Group and pinned-port alerts, newest first. `read` drives the tab count
-    // and the red tray icon; opening the Alerts tab marks them all read.
+    // and the red tray icon; opening the Alerts tab in a visible window marks
+    // them all read.
     alerts: [],
     unreadAlerts: 0,
+    // The native window's visibility. WebView2 reports the page as visible even
+    // while the window sits in the tray, so alert read state uses this instead.
+    windowVisible: false,
     lastSnapshotAt: 0,
     // Processes suspended from this app. Windows does not expose a reliable
     // "is suspended" flag, so the app remembers what it changed this session.
@@ -299,7 +306,7 @@
     recordEvents(closed, 'closed', ts);
     recordEvents(opened, 'opened', ts);
 
-    checkGroupLimits(processGroups(processes, state.sort.processes));
+    checkGroupLimits(processGroups(processes, state.sort.processes), { pruneMissing: true });
 
     if (!state.loggedFirstSnapshot) {
       state.loggedFirstSnapshot = true;
@@ -561,13 +568,29 @@
   }
 
   // One notification per group each time it crosses the limit; falling back to
-  // the allowed count re-arms it. A limit of 0 turns the check off.
-  function checkGroupLimits(groups) {
+  // the allowed count re-arms it. The armed set is persisted so a restart does
+  // not repeat an alert for a group that is still over the limit. A limit of 0
+  // turns the check off.
+  function checkGroupLimits(groups, { pruneMissing = false } = {}) {
     if (!state.groupLimit) return;
+    // A group that vanished entirely is under the limit and has re-armed. Only
+    // a complete snapshot can say that, so the limit-change path, which may run
+    // before the first snapshot, does not prune.
+    if (pruneMissing && state.alertedGroups.size) {
+      const present = new Set(groups.map((group) => groupKey(group.name)));
+      let changed = false;
+      for (const key of state.alertedGroups) {
+        if (present.has(key)) continue;
+        state.alertedGroups.delete(key);
+        changed = true;
+      }
+      if (changed) savePrefs();
+    }
     for (const group of groups) {
       const key = groupKey(group.name);
       if (group.count <= state.groupLimit) {
-        state.alertedGroups.delete(key);
+        // Save the re-arm so the next launch can alert again.
+        if (state.alertedGroups.delete(key)) savePrefs();
         continue;
       }
       if (state.alertedGroups.has(key)) continue;
@@ -677,17 +700,8 @@
     state.unreadAlerts = state.alerts.reduce((count, alert) => count + (alert.read ? 0 : 1), 0);
   }
 
-  function recordAlert(kind, title, body) {
-    const alert = {
-      ts: Date.now(),
-      kind,
-      title,
-      body,
-      // An alert that lands while the Alerts tab is on screen is already read.
-      read: state.tab === 'alerts' && document.visibilityState === 'visible',
-    };
-    state.alerts.unshift(alert);
-    if (state.alerts.length > ALERT_LIMIT) state.alerts.length = ALERT_LIMIT;
+  // Every alert mutation feeds the same consumers; keep them in one place.
+  function commitAlertChange() {
     recountUnread();
     savePrefs();
     renderAlerts();
@@ -695,7 +709,30 @@
     updateTray();
   }
 
+  // An alert that lands while the Alerts tab is on screen is already read, but
+  // only a visible native window can be showing it: in WebView2 a window hidden
+  // to the tray still reports document.visibilityState as visible.
+  function alertsOnScreen() {
+    return state.windowVisible && state.tab === 'alerts' && document.visibilityState === 'visible';
+  }
+
+  function recordAlert(kind, title, body) {
+    const alert = {
+      ts: Date.now(),
+      kind,
+      title,
+      body,
+      read: alertsOnScreen(),
+    };
+    state.alerts.unshift(alert);
+    if (state.alerts.length > ALERT_LIMIT) state.alerts.length = ALERT_LIMIT;
+    commitAlertChange();
+  }
+
   function markAlertsRead() {
+    // A hidden window cannot have shown anyone the Alerts tab, even when Alerts
+    // is the saved tab at launch or the window has not appeared yet.
+    if (!alertsOnScreen()) return;
     let changed = false;
     for (const alert of state.alerts) {
       if (alert.read) continue;
@@ -703,11 +740,47 @@
       changed = true;
     }
     if (!changed) return;
-    recountUnread();
-    savePrefs();
-    renderAlerts();
-    renderStats();
-    updateTray();
+    commitAlertChange();
+  }
+
+  // Showing the window is what marks the Alerts tab read; hiding it must not.
+  function setWindowVisible(visible) {
+    state.windowVisible = Boolean(visible);
+    if (state.windowVisible && state.tab === 'alerts') markAlertsRead();
+  }
+
+  // The native window is the only reliable source for this: WebView2 keeps
+  // reporting the page as visible after the window is hidden to the tray. Keep
+  // the previous value when the probe fails so a hidden window is never
+  // mistaken for a visible one.
+  async function syncWindowVisibility() {
+    try {
+      setWindowVisible(await Neutralino.window.isVisible());
+    } catch (error) {
+      /* keep the last known value */
+    }
+  }
+
+  // One place for the app's own show/hide transitions; windowShow/windowHide and
+  // focus/restore still keep external changes (such as the toast protocol
+  // handler) in sync separately.
+  async function showWindow() {
+    try {
+      if (await Neutralino.window.isMinimized()) await Neutralino.window.unminimize();
+      await Neutralino.window.show();
+      // The window is on screen even if another window keeps the focus.
+      setWindowVisible(true);
+      await Neutralino.window.focus();
+    } catch (error) {
+      Neutralino.debug.log('Could not open the window: ' + ((error && error.message) || error), 'WARNING');
+    }
+  }
+
+  function hideWindow() {
+    setWindowVisible(false);
+    Neutralino.window.hide().catch((error) => {
+      Neutralino.debug.log('Could not hide the window: ' + ((error && error.message) || error), 'WARNING');
+    });
   }
 
   function renderAlerts() {
@@ -724,10 +797,10 @@
         (alert) =>
           '<li class="alert-item">' +
           '<span class="ts">' + fmtClock(alert.ts) + '</span>' +
-          '<span class="badge alert">' + escapeHtml(alert.kind) + '</span>' +
+          '<span class="badge alert">' + escapeHtml(alert.kind === 'system' ? 'notice' : alert.kind) + '</span>' +
           '<span class="alert-text">' +
           '<span class="alert-title">' + escapeHtml(alert.title) + '</span>' +
-          '<span class="alert-body">' + escapeHtml(alert.body) + '</span>' +
+          '<span class="alert-body" title="' + escapeHtml(alert.body) + '">' + escapeHtml(alert.body) + '</span>' +
           '</span>' +
           '</li>'
       )
@@ -900,6 +973,31 @@
     else if (kind === 'error') $('statusScanner').textContent = 'Scanner not running';
   }
 
+  // A failed setup may leave notifications unclickable. Keep that in the status
+  // bar for the rest of the session, and record it in Alerts so the unread badge
+  // and the red tray icon carry it while the window is hidden.
+  async function reportNotificationFailure(message) {
+    const title = 'Clickable notification setup failed';
+    const body = 'Toast setup failed: ' + message + '. Clicking a notification may not bring Doremon back. Restarting Doremon tries again.';
+    const notice = $('statusNotify');
+    notice.textContent = title;
+    notice.title = body;
+    notice.classList.remove('hidden');
+    await syncWindowVisibility();
+    // Setup is retried every launch, so the same failure coming back is current
+    // news. Reuse its stored row instead of stacking duplicates, but make it
+    // unread unless the Alerts tab is on screen right now.
+    const known = state.alerts.find((alert) => alert.kind === 'system' && alert.title === title && alert.body === body);
+    if (known) {
+      known.ts = Date.now();
+      known.read = alertsOnScreen();
+      state.alerts = [known, ...state.alerts.filter((alert) => alert !== known)];
+      commitAlertChange();
+      return;
+    }
+    recordAlert('system', title, body);
+  }
+
   function showError(message) {
     $('errorText').textContent = message;
     $('errorBar').classList.remove('hidden');
@@ -1010,6 +1108,12 @@
     } catch (error) {
       /* ignore */
     }
+    // The last pin or tab change is saved asynchronously; let it land first.
+    try {
+      await prefsWrite;
+    } catch (error) {
+      /* savePrefs already logged the failure */
+    }
     await Neutralino.app.exit();
   }
 
@@ -1024,9 +1128,52 @@
 
   /* ---------------------------------------------------------------- prefs */
 
-  async function loadPrefs() {
+  function logPrefsFailure(message) {
+    Neutralino.debug.log(message, 'WARNING').catch(() => {});
+  }
+
+  // Neutralino reports an unreadable file with the same missing-key code as a
+  // first run. Listing the folder does not open the file, so it can tell the two
+  // apart; a folder that cannot be listed is treated as a first run, and an
+  // unwritable one still surfaces the save warning.
+  async function prefsFileExists() {
+    if (typeof NL_PATH === 'undefined') return false;
     try {
-      const raw = await Neutralino.storage.getData(PREFS_KEY);
+      const entries = await Neutralino.filesystem.readDirectory(NL_PATH + '/.storage');
+      return entries.some((entry) => entry.entry === PREFS_KEY + '.neustorage');
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function showPrefsWarning(label, detail) {
+    const warning = $('statusPrefs');
+    warning.textContent = label;
+    warning.title = detail;
+    warning.classList.remove('hidden');
+  }
+
+  function hidePrefsWarning() {
+    $('statusPrefs').classList.add('hidden');
+  }
+
+  async function loadPrefs() {
+    let raw;
+    try {
+      raw = await Neutralino.storage.getData(PREFS_KEY);
+    } catch (error) {
+      const code = error && error.code;
+      // A missing key is the ordinary first run, but an unreadable file reports
+      // the same code. Only skip when the file really is absent; any other
+      // failure must not overwrite stored pins and history with the defaults.
+      if (code === 'NE_ST_NOSTKEX' && !(await prefsFileExists())) return;
+      prefsBlocked = true;
+      const message = 'Could not read saved preferences: ' + ((error && error.message) || error);
+      logPrefsFailure(message);
+      showPrefsWarning('Preferences could not be read', message + ' The stored file was left untouched; restart Doremon to try again.');
+      return;
+    }
+    try {
       const prefs = JSON.parse(raw);
       if (prefs && typeof prefs === 'object') {
         if ([1000, 2000, 5000].includes(prefs.interval)) state.interval = prefs.interval;
@@ -1037,6 +1184,9 @@
         if (Number.isFinite(prefs.groupLimit)) state.groupLimit = Math.max(0, Math.min(9999, Math.round(prefs.groupLimit)));
         if (Array.isArray(prefs.expandedGroups)) {
           state.expandedGroups = new Set(prefs.expandedGroups.filter((name) => typeof name === 'string'));
+        }
+        if (Array.isArray(prefs.alertedGroups)) {
+          state.alertedGroups = new Set(prefs.alertedGroups.filter((name) => typeof name === 'string'));
         }
         if (Array.isArray(prefs.pinned)) {
           state.pinned = new Map();
@@ -1052,42 +1202,67 @@
             .slice(0, ALERT_LIMIT)
             .map((alert) => ({
               ts: alert.ts,
-              kind: alert.kind === 'port' ? 'port' : 'group',
+              kind: alert.kind === 'port' ? 'port' : alert.kind === 'system' ? 'system' : 'group',
               title: alert.title.slice(0, 200),
               body: alert.body.slice(0, 500),
               read: Boolean(alert.read),
             }));
           recountUnread();
         }
+      } else {
+        logPrefsFailure('Could not read saved preferences: not a JSON object');
       }
     } catch (error) {
-      /* first run: no saved preferences */
+      // The key exists but the stored value is unusable; leave a trace instead of
+      // silently replacing the history with defaults on the next save.
+      logPrefsFailure('Could not read saved preferences: ' + ((error && error.message) || error));
     }
   }
 
+  // Writes are queued in call order so a slower earlier save cannot overwrite a
+  // newer one, and quit() can wait for the last one. A failure is logged once
+  // per failure streak instead of silently explaining nothing about why
+  // nothing persists (for example, an executable folder that is read-only).
+  let prefsWrite = Promise.resolve();
+  let prefsWriteFailed = false;
+  let prefsBlocked = false;
+
   function savePrefs() {
-    Neutralino.storage
-      .setData(
-        PREFS_KEY,
-        JSON.stringify({
-          interval: state.interval,
-          showAllSockets: state.showAllSockets,
-          tab: state.tab,
-          pinOnly: state.pinOnly,
-          unknownOnly: state.unknownOnly,
-          expandedGroups: Array.from(state.expandedGroups),
-          groupLimit: state.groupLimit,
-          alerts: state.alerts.slice(0, ALERT_LIMIT).map((alert) => ({
-            ts: alert.ts,
-            kind: alert.kind,
-            title: alert.title,
-            body: alert.body,
-            read: alert.read,
-          })),
-          pinned: Array.from(state.pinned.values()).map((entry) => ({ proto: entry.proto, port: entry.port })),
-        })
-      )
-      .catch(() => {});
+    if (prefsBlocked) return;
+    const payload = JSON.stringify({
+      interval: state.interval,
+      showAllSockets: state.showAllSockets,
+      tab: state.tab,
+      pinOnly: state.pinOnly,
+      unknownOnly: state.unknownOnly,
+      expandedGroups: Array.from(state.expandedGroups),
+      groupLimit: state.groupLimit,
+      alertedGroups: Array.from(state.alertedGroups),
+      alerts: state.alerts.slice(0, ALERT_LIMIT).map((alert) => ({
+        ts: alert.ts,
+        kind: alert.kind,
+        title: alert.title,
+        body: alert.body,
+        read: alert.read,
+      })),
+      pinned: Array.from(state.pinned.values()).map((entry) => ({ proto: entry.proto, port: entry.port })),
+    });
+    prefsWrite = prefsWrite
+      .catch(() => {})
+      .then(() => Neutralino.storage.setData(PREFS_KEY, payload))
+      .then(
+        () => {
+          prefsWriteFailed = false;
+          hidePrefsWarning();
+        },
+        (error) => {
+          if (prefsWriteFailed) return;
+          prefsWriteFailed = true;
+          const message = 'Could not save preferences: ' + ((error && error.message) || error);
+          logPrefsFailure(message);
+          showPrefsWarning('Preferences not saved', message + ' The folder holding Doremon must be writable.');
+        }
+      );
   }
 
   /* ------------------------------------------------------------------ wire */
@@ -1230,7 +1405,14 @@
       bridgeLastOkPerf = performance.now();
       bridgeChecks += 1;
     };
-    Promise.resolve(Neutralino.window.isVisible()).then(finish, finish);
+    Promise.resolve(Neutralino.window.isVisible())
+      .then((visible) => {
+        // The probe is also the safety net for a missed windowShow/windowHide
+        // or a rejected start-up probe: it keeps the read rule on native truth.
+        setWindowVisible(visible);
+        finish();
+      }, finish)
+      .catch(finish);
   }
 
   function wireUi() {
@@ -1251,7 +1433,7 @@
     });
 
     $('pauseBtn').addEventListener('click', togglePause);
-    $('hideBtn').addEventListener('click', () => Neutralino.window.hide());
+    $('hideBtn').addEventListener('click', hideWindow);
 
     $('retryBtn').addEventListener('click', () => {
       hideError();
@@ -1297,11 +1479,7 @@
 
     $('clearAlerts').addEventListener('click', () => {
       state.alerts = [];
-      state.unreadAlerts = 0;
-      savePrefs();
-      renderAlerts();
-      renderStats();
-      updateTray();
+      commitAlertChange();
     });
 
     document.querySelectorAll('.tab').forEach((button) => {
@@ -1369,13 +1547,7 @@
     Neutralino.events.on('trayMenuItemClicked', async (event) => {
       const id = (event.detail && event.detail.id) || '';
       if (id === 'show') {
-        try {
-          if (await Neutralino.window.isMinimized()) await Neutralino.window.unminimize();
-          await Neutralino.window.show();
-          await Neutralino.window.focus();
-        } catch (error) {
-          Neutralino.debug.log('Could not open the window: ' + ((error && error.message) || error), 'WARNING');
-        }
+        showWindow();
       } else if (id === 'pause') {
         togglePause();
       } else if (id === 'autostart') {
@@ -1390,12 +1562,24 @@
       reloadForReconnect();
     });
 
-    Neutralino.events.on('windowClose', () => {
-      Neutralino.window.hide();
-    });
+    Neutralino.events.on('windowClose', hideWindow);
 
     Neutralino.events.on('windowShow', () => {
+      setWindowVisible(true);
       render();
+    });
+
+    Neutralino.events.on('windowHide', () => {
+      setWindowVisible(false);
+    });
+
+    // The toast protocol handler raises the window with the Win32 ShowWindow,
+    // outside Neutralino's window API. Focus and restore events cover that path
+    // even if it does not emit windowShow.
+    Neutralino.events.on('windowFocus', () => setWindowVisible(true));
+    Neutralino.events.on('windowRestore', () => setWindowVisible(true));
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') markAlertsRead();
     });
   }
 
@@ -1407,6 +1591,11 @@
     reportBridgeFailure();
     wireUi();
     await loadPrefs();
+    // Restore the saved tab only after native visibility is known, so a launch
+    // hidden in the tray cannot mark alerts read.
+    await syncWindowVisibility();
+
+    Notifier.onSetupFailure(reportNotificationFailure);
 
     $('interval').value = String(state.interval);
     $('allSockets').checked = state.showAllSockets;

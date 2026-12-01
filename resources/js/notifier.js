@@ -9,6 +9,15 @@ const Notifier = (() => {
   const SCRIPT = { source: 'native/notify.ps1', name: 'notify.ps1' };
   let setup = null;
 
+  // A failed setup leaves the click path in doubt: an earlier registration may
+  // still work, but this session could not arm one. Report it so the failure is
+  // not visible only in neutralinojs.log.
+  let setupReporter = null;
+
+  function onSetupFailure(listener) {
+    setupReporter = typeof listener === 'function' ? listener : null;
+  }
+
   // The protocol handler Windows runs on a click is registered against this
   // copy, so it has to live where temp cleanup does not reach.
   const call = (args) =>
@@ -24,13 +33,16 @@ const Notifier = (() => {
   }
 
   // Setup registers the toast identity and the protocol handler once per
-  // session. A failure is logged and the built-in notification still works.
+  // session. A failure is logged and reported; show() still tries the toast and
+  // falls back to the built-in notification when that fails too.
   function prepare() {
     if (!setup) {
       setup = Neutralino.app.getProcessId()
         .then((pid) => call(['-Setup', '-ParentPid', pid]))
         .catch((error) => {
-          Neutralino.debug.log('Notification setup failed: ' + ((error && error.message) || error), 'WARNING');
+          const message = (error && error.message) || String(error);
+          Neutralino.debug.log('Notification setup failed: ' + message, 'WARNING');
+          if (setupReporter) setupReporter(message);
         });
     }
     return setup;
@@ -50,5 +62,5 @@ const Notifier = (() => {
     await Neutralino.os.showNotification(title, body).catch(() => {});
   }
 
-  return { show };
+  return { show, onSetupFailure };
 })();

@@ -30,11 +30,14 @@ pinned ports and alerts. The app and tray icons are the same mark in miniature.
 - **Group alerts** — when one process name grows past a configurable number of
   instances (50 by default), Doremon raises a desktop notification once, paints
   that group's count badge in the alert color and says so in the status bar. It
-  stays quiet until the group drops back under the limit, then re-arms. The limit
-  is the `Alert over` field in the Processes toolbar; `0` turns the check off.
+  stays quiet until the group drops back under the limit, including after a
+  restart, then re-arms. The limit is the `Alert over` field in the Processes
+  toolbar; `0` turns the check off.
 - **Alert center** — group and pinned-port alerts are kept newest-first in the
   Alerts tab and survive a restart. Unread ones show a red count on the tab and
-  turn the tray icon red until the tab is opened; `Clear` empties the history.
+  turn the tray icon red; they are marked read only when the Alerts tab is
+  actually on screen, so alerts raised while the window sits in the tray stay
+  unread until it is shown. `Clear` empties the history.
 - **Ports** — every listening TCP socket and bound UDP endpoint with the process
   that owns it, PID, bind address and how long it has been listening.
 - **Open/close tracking** — each snapshot is diffed against the previous one, so a
@@ -99,8 +102,12 @@ npm run build          # scripts/build.mjs -> dist/doremon/doremon-win_x64.exe
 are missing, runs `neu build --release --embed-resources`, then lists what
 actually landed in `dist/`. The resources are packed inside the executable, so
 the build produces a single file with no `resources.neu` to keep beside it: copy
-`dist/doremon/doremon-win_x64.exe` anywhere and run it. Quit any running Doremon
-first, because the build overwrites `dist/` while the app holds those files.
+`dist/doremon/doremon-win_x64.exe` anywhere and run it. Preferences and alert
+history live in a `.storage` folder beside the executable, so a copy in a new
+folder starts with the default settings. That folder must be writable; when
+preferences cannot be read or saved, Doremon says so in the status bar and logs
+a warning in `neutralinojs.log`. Quit any running Doremon first, because the
+build overwrites `dist/` while the app holds those files.
 Flags: `--clean` wipes `dist/` first, `--no-update` never touches `bin/`.
 
 `neu` copies every platform binary and also bundles all of them into a ZIP. The
@@ -134,6 +141,13 @@ a `Doremon.lnk` shortcut in the Start-menu Programs folder carrying that ID plus
 a toast activator CLSID. Clicking the toast opens the protocol, which shows and
 focuses the Doremon window that is already running, so no second copy starts.
 
+If the setup fails, the status bar says `Clickable notification setup failed`
+for the rest of the session and Doremon records a notice alert, so the Alerts
+tab badge and the red tray icon carry it even while the window is hidden.
+Clicking a notification may not bring the app back; restarting Doremon tries
+the setup again. If the next session fails too, the stored notice is reused
+with a fresh timestamp; it stays unread unless the Alerts tab is on screen.
+
 The registration lives outside the app's own directory and is created
 automatically, so it has a teardown:
 
@@ -161,7 +175,7 @@ activating once the protocol is gone.
 | Type in the filter box | Filter the current table by name, PID, port, address or state |
 | Click a group header | Expand or collapse every process with that name |
 | `Alert over` in Processes | Notify when one process name has more instances than that |
-| Alerts tab | Read stored alerts; opening it marks them read and clears the tray dot |
+| Alerts tab | Read stored alerts; opening it in a visible window marks them read and clears the tray dot |
 | Click a process row | Show only that process's ports |
 | Click a port row | Filter to the owning PID (click again to clear) |
 | `☆` / `★` in the Ports table | Pin or unpin a port for open/close alerts |
@@ -177,7 +191,7 @@ activating once the protocol is gone.
 | Tray → Quit | Stop the scanner and exit |
 
 Refresh interval, tab, the "All sockets" toggle, the group alert limit, the
-`Unknown` filter and the pinned ports are persisted through
+`Unknown` filter, the pinned ports and the alert history are persisted through
 `Neutralino.storage`.
 
 ## How monitoring works
@@ -253,7 +267,7 @@ Native API access is limited in `neutralino.config.json` to
   restart.
 - A pin matches protocol + port and alerts on net state changes, so a service
   restarting under a new PID stays quiet while a real stop or start alerts. Pins
-  are stored, but the alert history is not.
+  and the alert history are stored.
 - The event log lives in memory, so it starts empty on every launch.
 - Linux tray icons depend on an app-indicator library being present.
 - The POSIX scanners are syntactically checked and follow documented `ps`,
