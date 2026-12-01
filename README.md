@@ -104,10 +104,13 @@ actually landed in `dist/`. The resources are packed inside the executable, so
 the build produces a single file with no `resources.neu` to keep beside it: copy
 `dist/doremon/doremon-win_x64.exe` anywhere and run it. Preferences and alert
 history live in a `.storage` folder beside the executable, so a copy in a new
-folder starts with the default settings. That folder must be writable; when
-preferences cannot be read or saved, Doremon says so in the status bar and logs
-a warning in `neutralinojs.log`. Quit any running Doremon first, because the
-build overwrites `dist/` while the app holds those files.
+folder starts with the default settings. That folder must be writable. If the
+file cannot be opened or a save fails, Doremon says so in the status bar and
+logs a warning in `neutralinojs.log`. An existing file that cannot be opened is
+left untouched, and saving pauses for that session so defaults cannot replace
+it; restart Doremon after fixing the file. Unusable JSON only gets a log entry;
+the next save replaces it with the defaults. Quit any running Doremon first,
+because the build overwrites `dist/` while the app holds those files.
 Flags: `--clean` wipes `dist/` first, `--no-update` never touches `bin/`.
 
 `neu` copies every platform binary and also bundles all of them into a ZIP. The

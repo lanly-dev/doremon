@@ -973,6 +973,17 @@
     else if (kind === 'error') $('statusScanner').textContent = 'Scanner not running';
   }
 
+  function showStatusWarning(id, label, detail) {
+    const warning = $(id);
+    warning.textContent = label;
+    warning.title = detail;
+    warning.classList.remove('hidden');
+  }
+
+  function hideStatusWarning(id) {
+    $(id).classList.add('hidden');
+  }
+
   // A failed setup may leave notifications unclickable. Keep that in the status
   // bar for the rest of the session, and record it in Alerts so the unread badge
   // and the red tray icon carry it while the window is hidden.
@@ -1109,11 +1120,7 @@
       /* ignore */
     }
     // The last pin or tab change is saved asynchronously; let it land first.
-    try {
-      await prefsWrite;
-    } catch (error) {
-      /* savePrefs already logged the failure */
-    }
+    await prefsWrite.catch(() => {});
     await Neutralino.app.exit();
   }
 
@@ -1133,29 +1140,32 @@
   }
 
   // Neutralino reports an unreadable file with the same missing-key code as a
-  // first run. Listing the folder does not open the file, so it can tell the two
-  // apart; a folder that cannot be listed is treated as a first run, and an
-  // unwritable one still surfaces the save warning.
+  // first run. Listing the folder does not open the file, so an entry that is
+  // there means the read failed. If the folder cannot be listed, treat the file
+  // as present when the app folder still has a .storage entry; a first run is
+  // only a missing storage folder, and failing closed cannot overwrite data.
   async function prefsFileExists() {
-    if (typeof NL_PATH === 'undefined') return false;
+    const folder = NL_PATH + '/.storage';
     try {
-      const entries = await Neutralino.filesystem.readDirectory(NL_PATH + '/.storage');
+      const entries = await Neutralino.filesystem.readDirectory(folder);
       return entries.some((entry) => entry.entry === PREFS_KEY + '.neustorage');
     } catch (error) {
-      return false;
+      try {
+        const entries = await Neutralino.filesystem.readDirectory(NL_PATH);
+        return entries.some((entry) => entry.entry === '.storage');
+      } catch (parentError) {
+        return true;
+      }
     }
   }
 
-  function showPrefsWarning(label, detail) {
-    const warning = $('statusPrefs');
-    warning.textContent = label;
-    warning.title = detail;
-    warning.classList.remove('hidden');
-  }
-
-  function hidePrefsWarning() {
-    $('statusPrefs').classList.add('hidden');
-  }
+  // Writes are queued in call order so a slower earlier save cannot overwrite a
+  // newer one, and quit() can wait for the last one. A failure is logged once
+  // per failure streak instead of silently explaining nothing about why nothing
+  // persists (for example, an executable folder that is read-only).
+  let prefsWrite = Promise.resolve();
+  let prefsWriteFailed = false;
+  let prefsReadFailed = false;
 
   async function loadPrefs() {
     let raw;
@@ -1167,69 +1177,57 @@
       // the same code. Only skip when the file really is absent; any other
       // failure must not overwrite stored pins and history with the defaults.
       if (code === 'NE_ST_NOSTKEX' && !(await prefsFileExists())) return;
-      prefsBlocked = true;
+      prefsReadFailed = true;
       const message = 'Could not read saved preferences: ' + ((error && error.message) || error);
       logPrefsFailure(message);
-      showPrefsWarning('Preferences could not be read', message + ' The stored file was left untouched; restart Doremon to try again.');
+      showStatusWarning('statusPrefs', 'Preferences could not be read', message + ' The stored file was left untouched; restart Doremon to try again.');
       return;
     }
     try {
       const prefs = JSON.parse(raw);
-      if (prefs && typeof prefs === 'object') {
-        if ([1000, 2000, 5000].includes(prefs.interval)) state.interval = prefs.interval;
-        if (typeof prefs.showAllSockets === 'boolean') state.showAllSockets = prefs.showAllSockets;
-        if (['ports', 'processes', 'activity', 'alerts'].includes(prefs.tab)) state.tab = prefs.tab;
-        if (typeof prefs.pinOnly === 'boolean') state.pinOnly = prefs.pinOnly;
-        if (typeof prefs.unknownOnly === 'boolean') state.unknownOnly = prefs.unknownOnly;
-        if (Number.isFinite(prefs.groupLimit)) state.groupLimit = Math.max(0, Math.min(9999, Math.round(prefs.groupLimit)));
-        if (Array.isArray(prefs.expandedGroups)) {
-          state.expandedGroups = new Set(prefs.expandedGroups.filter((name) => typeof name === 'string'));
+      if (!prefs || typeof prefs !== 'object' || Array.isArray(prefs)) throw new Error('not a JSON object');
+      if ([1000, 2000, 5000].includes(prefs.interval)) state.interval = prefs.interval;
+      if (typeof prefs.showAllSockets === 'boolean') state.showAllSockets = prefs.showAllSockets;
+      if (['ports', 'processes', 'activity', 'alerts'].includes(prefs.tab)) state.tab = prefs.tab;
+      if (typeof prefs.pinOnly === 'boolean') state.pinOnly = prefs.pinOnly;
+      if (typeof prefs.unknownOnly === 'boolean') state.unknownOnly = prefs.unknownOnly;
+      if (Number.isFinite(prefs.groupLimit)) state.groupLimit = Math.max(0, Math.min(9999, Math.round(prefs.groupLimit)));
+      if (Array.isArray(prefs.expandedGroups)) {
+        state.expandedGroups = new Set(prefs.expandedGroups.filter((name) => typeof name === 'string'));
+      }
+      if (Array.isArray(prefs.alertedGroups)) {
+        state.alertedGroups = new Set(prefs.alertedGroups.filter((name) => typeof name === 'string'));
+      }
+      if (Array.isArray(prefs.pinned)) {
+        state.pinned = new Map();
+        for (const item of prefs.pinned) {
+          if (!item || typeof item.port !== 'number') continue;
+          const proto = String(item.proto || 'tcp').toLowerCase();
+          state.pinned.set(pinKey(proto, item.port), { proto, port: item.port, up: null });
         }
-        if (Array.isArray(prefs.alertedGroups)) {
-          state.alertedGroups = new Set(prefs.alertedGroups.filter((name) => typeof name === 'string'));
-        }
-        if (Array.isArray(prefs.pinned)) {
-          state.pinned = new Map();
-          for (const item of prefs.pinned) {
-            if (!item || typeof item.port !== 'number') continue;
-            const proto = String(item.proto || 'tcp').toLowerCase();
-            state.pinned.set(pinKey(proto, item.port), { proto, port: item.port, up: null });
-          }
-        }
-        if (Array.isArray(prefs.alerts)) {
-          state.alerts = prefs.alerts
-            .filter((alert) => alert && Number.isFinite(alert.ts) && typeof alert.title === 'string' && typeof alert.body === 'string')
-            .slice(0, ALERT_LIMIT)
-            .map((alert) => ({
-              ts: alert.ts,
-              kind: alert.kind === 'port' ? 'port' : alert.kind === 'system' ? 'system' : 'group',
-              title: alert.title.slice(0, 200),
-              body: alert.body.slice(0, 500),
-              read: Boolean(alert.read),
-            }));
-          recountUnread();
-        }
-      } else {
-        logPrefsFailure('Could not read saved preferences: not a JSON object');
+      }
+      if (Array.isArray(prefs.alerts)) {
+        state.alerts = prefs.alerts
+          .filter((alert) => alert && Number.isFinite(alert.ts) && typeof alert.title === 'string' && typeof alert.body === 'string')
+          .slice(0, ALERT_LIMIT)
+          .map((alert) => ({
+            ts: alert.ts,
+            kind: alert.kind === 'port' ? 'port' : alert.kind === 'system' ? 'system' : 'group',
+            title: alert.title.slice(0, 200),
+            body: alert.body.slice(0, 500),
+            read: Boolean(alert.read),
+          }));
+        recountUnread();
       }
     } catch (error) {
-      // The key exists but the stored value is unusable; leave a trace instead of
-      // silently replacing the history with defaults on the next save.
+      // The value is unusable. Leave a trace; the next save replaces it with
+      // the defaults loaded above.
       logPrefsFailure('Could not read saved preferences: ' + ((error && error.message) || error));
     }
   }
 
-  // Writes are queued in call order so a slower earlier save cannot overwrite a
-  // newer one, and quit() can wait for the last one. A failure is logged once
-  // per failure streak instead of silently explaining nothing about why
-  // nothing persists (for example, an executable folder that is read-only).
-  let prefsWrite = Promise.resolve();
-  let prefsWriteFailed = false;
-  let prefsBlocked = false;
-
-  function savePrefs() {
-    if (prefsBlocked) return;
-    const payload = JSON.stringify({
+  function prefsPayload() {
+    return JSON.stringify({
       interval: state.interval,
       showAllSockets: state.showAllSockets,
       tab: state.tab,
@@ -1247,20 +1245,25 @@
       })),
       pinned: Array.from(state.pinned.values()).map((entry) => ({ proto: entry.proto, port: entry.port })),
     });
+  }
+
+  function savePrefs() {
+    if (prefsReadFailed) return;
+    const payload = prefsPayload();
     prefsWrite = prefsWrite
       .catch(() => {})
       .then(() => Neutralino.storage.setData(PREFS_KEY, payload))
       .then(
         () => {
           prefsWriteFailed = false;
-          hidePrefsWarning();
+          hideStatusWarning('statusPrefs');
         },
         (error) => {
           if (prefsWriteFailed) return;
           prefsWriteFailed = true;
           const message = 'Could not save preferences: ' + ((error && error.message) || error);
           logPrefsFailure(message);
-          showPrefsWarning('Preferences not saved', message + ' The folder holding Doremon must be writable.');
+          showStatusWarning('statusPrefs', 'Preferences not saved', message + ' The folder holding Doremon must be writable.');
         }
       );
   }
