@@ -71,7 +71,12 @@ function Stop-PreviousScanner([int]$procId) {
   if (-not $info) { return }
   if ($info.Name -ne 'powershell.exe') { return }
   if ($info.CommandLine -notlike '*scanner.ps1*') { return }
-  if ($info.CommandLine -notlike "*-Parent $Parent*") { return }
+  # Compare the parent argument as a whole number. A substring test makes
+  # "-Parent 563" match "-Parent 5636", so this app could terminate the helper
+  # of another window whose PID merely starts with the same digits.
+  $parentArgs = [regex]::Matches([string]$info.CommandLine, '-Parent\s+"?([0-9]+)"?')
+  if ($parentArgs.Count -eq 0) { return }
+  if ([int]$parentArgs[$parentArgs.Count - 1].Groups[1].Value -ne $Parent) { return }
   Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue
 }
 

@@ -137,10 +137,19 @@ while [ -n "$old_pid" ] && [ "$old_pid" -ne $$ ] && kill -0 "$old_pid" 2>/dev/nu
 done
 if [ -n "$old_pid" ] && [ "$old_pid" -ne $$ ] && kill -0 "$old_pid" 2>/dev/null; then
   # A previous helper can be stuck writing to a pipe whose reader is gone.
-  # Validate that it is a scanner before terminating it.
+  # Validate that it is a scanner and that its parent argument is this window's
+  # PID before terminating it: a stale lock can name a PID the system has since
+  # reused, possibly another window's helper. This helper receives the parent
+  # as its last argument, so compare that token exactly rather than as a
+  # substring.
   old_cmd=$(ps -p "$old_pid" -o args= 2>/dev/null)
   case "$old_cmd" in
-    *scanner.sh*) kill "$old_pid" 2>/dev/null ;;
+    *scanner.sh*)
+      old_parent=$(printf '%s\n' "$old_cmd" | sed -e 's/[[:space:]]*$//' -e 's/.*[[:space:]]//')
+      if [ "$old_parent" = "$parent" ]; then
+        kill "$old_pid" 2>/dev/null
+      fi
+      ;;
   esac
   sleep 0.5
 fi
