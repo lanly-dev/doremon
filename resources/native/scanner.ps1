@@ -120,6 +120,323 @@ public static class DoremonProcessPath {
   $script:pathTypeReady = $false
 }
 
+# Socket enumeration through the IP helper API. Get-NetTCPConnection and
+# Get-NetUDPEndpoint spend ~65 ms of CPU and ~500 ms of wall time per snapshot
+# inside the NetTCPIP module and CIM; the extended tables answer the same
+# question in one call, about 3 ms. Both tables carry the owning PID.
+$script:socketTypeReady = $true
+try {
+  Add-Type -TypeDefinition @"
+using System;
+using System.Collections.Generic;
+using System.Net;
+using System.Runtime.InteropServices;
+
+public static class DoremonSockets {
+  const int AF_INET = 2;
+  const int AF_INET6 = 23;
+  const int TCP_TABLE_OWNER_PID_ALL = 5;
+  const int UDP_TABLE_OWNER_PID = 1;
+  const uint ERROR_INSUFFICIENT_BUFFER = 122;
+  // A table can grow between its sizing call and its read. Retry a few times
+  // rather than dropping rows: a missing socket reads as a closed port.
+  const int TABLE_ATTEMPTS = 4;
+
+  [DllImport("iphlpapi.dll")]
+  static extern uint GetExtendedTcpTable(IntPtr pTcpTable, ref int pdwSize, bool bOrder, int ulAf, int tableClass, uint reserved);
+  [DllImport("iphlpapi.dll")]
+  static extern uint GetExtendedUdpTable(IntPtr pUdpTable, ref int pdwSize, bool bOrder, int ulAf, int tableClass, uint reserved);
+
+  // Both calls follow the same shape: a null buffer reports the size needed,
+  // and the real call answers ERROR_INSUFFICIENT_BUFFER if rows were added in
+  // between, filling in the new size. Reallocate and ask again, a bounded
+  // number of times, and report failure rather than returning a short table.
+  static IntPtr ReadTable(bool tcp, int af, int tableClass) {
+    int size = 0;
+    if (tcp) { GetExtendedTcpTable(IntPtr.Zero, ref size, false, af, tableClass, 0); }
+    else { GetExtendedUdpTable(IntPtr.Zero, ref size, false, af, tableClass, 0); }
+    for (int attempt = 0; attempt < TABLE_ATTEMPTS && size > 0; attempt++) {
+      IntPtr buffer = Marshal.AllocHGlobal(size);
+      int asked = size;
+      uint result;
+      if (tcp) { result = GetExtendedTcpTable(buffer, ref asked, false, af, tableClass, 0); }
+      else { result = GetExtendedUdpTable(buffer, ref asked, false, af, tableClass, 0); }
+      if (result == 0) { return buffer; }
+      Marshal.FreeHGlobal(buffer);
+      if (result != ERROR_INSUFFICIENT_BUFFER) { return IntPtr.Zero; }
+      size = asked;
+    }
+    return IntPtr.Zero;
+  }
+
+  static string StateName(int state) {
+    switch (state) {
+      case 1: return "Closed";
+      case 2: return "Listen";
+      case 3: return "SynSent";
+      case 4: return "SynReceived";
+      case 5: return "Established";
+      case 6: return "FinWait1";
+      case 7: return "FinWait2";
+      case 8: return "CloseWait";
+      case 9: return "Closing";
+      case 10: return "LastAck";
+      case 11: return "TimeWait";
+      case 12: return "DeleteTcb";
+      default: return "Unknown";
+    }
+  }
+
+  static int Port(uint raw) { return (int)(((raw & 0xFF) << 8) | ((raw >> 8) & 0xFF)); }
+
+  // IPv6 rows carry a scope id, and link-local sockets are indistinguishable
+  // without it; the CIM cmdlets print it as a %zone suffix.
+  static string Address(byte[] bytes, int scope) {
+    string text = new IPAddress(bytes).ToString();
+    if (scope > 0) { text += "%" + scope; }
+    return text;
+  }
+
+  static bool AppendTcp(List<string> list, int af) {
+    IntPtr buffer = ReadTable(true, af, TCP_TABLE_OWNER_PID_ALL);
+    if (buffer == IntPtr.Zero) { return false; }
+    try {
+      int count = Marshal.ReadInt32(buffer);
+      IntPtr row = (IntPtr)((long)buffer + 4);
+      for (int i = 0; i < count; i++) {
+        if (af == AF_INET) {
+          int state = Marshal.ReadInt32(row, 0);
+          uint address = (uint)Marshal.ReadInt32(row, 4);
+          uint port = (uint)Marshal.ReadInt32(row, 8);
+          int pid = Marshal.ReadInt32(row, 20);
+          list.Add("tcp\t" + new IPAddress(BitConverter.GetBytes(address)) + "\t" + Port(port) + "\t" + StateName(state) + "\t" + pid);
+          row = (IntPtr)((long)row + 24);
+        } else {
+          // The IPv6 row begins with the address; only the IPv4 row has the
+          // state first. Reading it as an IPv4 layout yields port 0 and Unknown.
+          byte[] address = new byte[16];
+          Marshal.Copy(row, address, 0, 16);
+          int scope = Marshal.ReadInt32(row, 16);
+          uint port = (uint)Marshal.ReadInt32(row, 20);
+          int state = Marshal.ReadInt32(row, 48);
+          int pid = Marshal.ReadInt32(row, 52);
+          list.Add("tcp\t" + Address(address, scope) + "\t" + Port(port) + "\t" + StateName(state) + "\t" + pid);
+          row = (IntPtr)((long)row + 56);
+        }
+      }
+    } finally { Marshal.FreeHGlobal(buffer); }
+    return true;
+  }
+
+  static bool AppendUdp(List<string> list, int af) {
+    IntPtr buffer = ReadTable(false, af, UDP_TABLE_OWNER_PID);
+    if (buffer == IntPtr.Zero) { return false; }
+    try {
+      int count = Marshal.ReadInt32(buffer);
+      IntPtr row = (IntPtr)((long)buffer + 4);
+      for (int i = 0; i < count; i++) {
+        if (af == AF_INET) {
+          uint address = (uint)Marshal.ReadInt32(row, 0);
+          uint port = (uint)Marshal.ReadInt32(row, 4);
+          int pid = Marshal.ReadInt32(row, 8);
+          list.Add("udp\t" + new IPAddress(BitConverter.GetBytes(address)) + "\t" + Port(port) + "\tBound\t" + pid);
+          row = (IntPtr)((long)row + 12);
+        } else {
+          byte[] address = new byte[16];
+          Marshal.Copy(row, address, 0, 16);
+          int scope = Marshal.ReadInt32(row, 16);
+          uint port = (uint)Marshal.ReadInt32(row, 20);
+          int pid = Marshal.ReadInt32(row, 24);
+          list.Add("udp\t" + Address(address, scope) + "\t" + Port(port) + "\tBound\t" + pid);
+          row = (IntPtr)((long)row + 28);
+        }
+      }
+    } finally { Marshal.FreeHGlobal(buffer); }
+    return true;
+  }
+
+  // Null rather than a partial list: a snapshot missing a table would read as
+  // closed ports, so the caller falls back to the CIM cmdlets for that cycle.
+  public static string[] Query() {
+    var rows = new List<string>(1400);
+    if (!AppendTcp(rows, AF_INET)) { return null; }
+    if (!AppendTcp(rows, AF_INET6)) { return null; }
+    if (!AppendUdp(rows, AF_INET)) { return null; }
+    if (!AppendUdp(rows, AF_INET6)) { return null; }
+    return rows.ToArray();
+  }
+}
+"@ -ErrorAction Stop
+} catch {
+  $script:socketTypeReady = $false
+}
+
+# Process rows from one native pass. Reading CPU, window title and image path as
+# Process properties costs a handle open per property -- and, for the title, a
+# window enumeration per process -- about 75 ms of a 520-process snapshot. The
+# same rows from one OpenProcess per PID, one thread snapshot and one window
+# enumeration cost roughly half that, and never build the per-object property
+# adapters that the cmdlet wrappers do.
+$script:procTypeReady = $true
+try {
+  Add-Type -TypeDefinition @"
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class DoremonProcesses {
+  const int PROCESS_QUERY_INFORMATION = 0x0400;
+  const int PROCESS_VM_READ = 0x0010;
+  const int PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+  const uint GW_OWNER = 4;
+
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern IntPtr OpenProcess(int access, bool inherit, int pid);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool GetProcessTimes(IntPtr handle, out long creation, out long exit, out long kernel, out long user);
+  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "QueryFullProcessImageNameW", ExactSpelling = true)]
+  static extern bool QueryFullProcessImageName(IntPtr handle, int flags, StringBuilder text, ref int size);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool CloseHandle(IntPtr handle);
+  [DllImport("user32.dll")]
+  static extern bool EnumWindows(WindowProc callback, IntPtr param);
+  [DllImport("user32.dll")]
+  static extern bool IsWindowVisible(IntPtr window);
+  [DllImport("user32.dll")]
+  static extern IntPtr GetWindow(IntPtr window, uint command);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+  static extern int GetWindowText(IntPtr window, StringBuilder text, int max);
+  [DllImport("user32.dll")]
+  static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+
+  delegate bool WindowProc(IntPtr window, IntPtr param);
+
+  struct ProcessRow {
+    public int Pid;
+    public string Name;
+    public long Memory;
+    public int Threads;
+  }
+
+  static readonly Dictionary<string, string[]> versions = new Dictionary<string, string[]>();
+  static readonly string[] noDetails = new string[] { "", "", "" };
+
+  // Mirrors the scanner's CleanField: one line, trimmed, capped.
+  static string Field(string text, int maxLength) {
+    if (string.IsNullOrEmpty(text)) { return ""; }
+    string cleaned = text.Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ').Trim();
+    return cleaned.Length > maxLength ? cleaned.Substring(0, maxLength) : cleaned;
+  }
+
+  static string Title(string text) {
+    if (string.IsNullOrEmpty(text)) { return ""; }
+    return text.Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ');
+  }
+
+  static string[] Details(string path) {
+    string[] cached;
+    if (versions.TryGetValue(path, out cached)) { return cached; }
+    string description = "";
+    string company = "";
+    try {
+      FileVersionInfo info = FileVersionInfo.GetVersionInfo(path);
+      description = Field(info.FileDescription, 160);
+      company = Field(info.CompanyName, 120);
+    } catch { }
+    string[] details = new string[] { description, company, Field(path, 240) };
+    versions[path] = details;
+    return details;
+  }
+
+  // One window enumeration instead of Process.MainWindowTitle per process. The
+  // first visible unowned top-level window is the same window that property
+  // reports for a normal application.
+  static Dictionary<int, string> WindowTitles() {
+    var titles = new Dictionary<int, string>(200);
+    var text = new StringBuilder(512);
+    EnumWindows(delegate(IntPtr window, IntPtr param) {
+      if (!IsWindowVisible(window) || GetWindow(window, GW_OWNER) != IntPtr.Zero) { return true; }
+      uint pid = 0;
+      GetWindowThreadProcessId(window, out pid);
+      if (pid == 0 || titles.ContainsKey((int)pid)) { return true; }
+      text.Length = 0;
+      if (GetWindowText(window, text, text.Capacity) > 0) { titles[(int)pid] = text.ToString(); }
+      return true;
+    }, IntPtr.Zero);
+    return titles;
+  }
+
+  public static string[] Query() {
+    Dictionary<int, string> titles = WindowTitles();
+
+    // Names, PIDs and working sets come from the process list: OpenProcess is
+    // denied for protected processes, but this property still reads them.
+    var names = new List<ProcessRow>(600);
+    foreach (Process process in Process.GetProcesses()) {
+      try {
+        var row = new ProcessRow();
+        row.Pid = process.Id;
+        try { row.Name = process.ProcessName; } catch { }
+        try { row.Memory = process.WorkingSet64; } catch { }
+        try { row.Threads = process.Threads.Count; } catch { }
+        names.Add(row);
+      } finally { process.Dispose(); }
+    }
+
+    var rows = new List<string>(names.Count);
+    var pathText = new StringBuilder(1024);
+    foreach (ProcessRow entry in names) {
+      int pid = entry.Pid;
+      double cpu = 0;
+      long memory = entry.Memory;
+      string path = "";
+      IntPtr handle = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, pid);
+      if (handle == IntPtr.Zero) { handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid); }
+      if (handle != IntPtr.Zero) {
+        try {
+          long creation, exit, kernel, user;
+          if (GetProcessTimes(handle, out creation, out exit, out kernel, out user)) {
+            cpu = Math.Round((kernel + user) / 10000000.0, 3);
+          }
+          int size = pathText.Capacity;
+          pathText.Length = 0;
+          if (QueryFullProcessImageName(handle, 0, pathText, ref size)) { path = pathText.ToString(0, size); }
+        } finally { CloseHandle(handle); }
+      }
+
+      string title;
+      if (!titles.TryGetValue(pid, out title)) { title = ""; }
+      string[] details = path.Length > 0 ? Details(path) : noDetails;
+      rows.Add("P\t" + pid.ToString(CultureInfo.InvariantCulture) + "\t" + entry.Name + "\t" +
+        cpu.ToString(CultureInfo.InvariantCulture) + "\t" + memory.ToString(CultureInfo.InvariantCulture) + "\t" +
+        entry.Threads.ToString(CultureInfo.InvariantCulture) + "\t" + Title(title) + "\t" +
+        details[0] + "\t" + details[1] + "\t" + details[2]);
+    }
+    return rows.ToArray();
+  }
+}
+"@ -ErrorAction Stop
+} catch {
+  $script:procTypeReady = $false
+}
+
+# Rows from the CIM cmdlets, for a host where the type cannot be compiled or a
+# snapshot whose tables could not be read in full after retrying.
+function Emit-CimSockets {
+  foreach ($c in @(Get-NetTCPConnection -ErrorAction SilentlyContinue)) {
+    $state = [string]$c.State
+    if ([string]::IsNullOrEmpty($state)) { $state = 'Listen' }
+    Emit "L`ttcp`t$($c.LocalAddress)`t$($c.LocalPort)`t$state`t$($c.OwningProcess)"
+  }
+
+  foreach ($u in @(Get-NetUDPEndpoint -ErrorAction SilentlyContinue)) {
+    Emit "L`tudp`t$($u.LocalAddress)`t$($u.LocalPort)`tBound`t$($u.OwningProcess)"
+  }
+}
+
 # Executable version resources rarely change, and groups such as svchost have
 # dozens of instances sharing one file. Read each path once per scanner run.
 $script:versionCache = @{}
@@ -159,9 +476,44 @@ function Get-DoremonProcessDetails([int]$ProcessId) {
   return $details
 }
 
+# Fallback for a host where the native type cannot be compiled. Every row pays
+# a handle open for CPU and the image path, and a window enumeration for the
+# title.
+function Emit-PsProcesses {
+  foreach ($p in @(Get-Process -ErrorAction SilentlyContinue)) {
+    $cpu = 0.0
+    $mem = 0.0
+    $threads = 0
+    $title = ''
+    try {
+      if ($null -ne $p.CPU) { $cpu = [math]::Round([double]$p.CPU, 3) }
+      if ($null -ne $p.WorkingSet64) { $mem = [double]$p.WorkingSet64 }
+      if ($null -ne $p.Threads) { $threads = $p.Threads.Count }
+      if (-not [string]::IsNullOrEmpty($p.MainWindowTitle)) {
+        $title = $p.MainWindowTitle
+        foreach ($ch in @("`t", "`r", "`n")) { $title = $title.Replace($ch, ' ') }
+      }
+    } catch { }
+
+    $details = Get-DoremonProcessDetails $p.Id
+    Emit "P`t$($p.Id)`t$($p.ProcessName)`t$cpu`t$mem`t$threads`t$title`t$($details.description)`t$($details.company)`t$($details.path)"
+  }
+}
+
+# One Write per snapshot. [Console]::Out flushes on every WriteLine, so ~870
+# lines paid a flush each; the app can only apply a snapshot once its END line
+# has arrived anyway.
+$script:buffer = New-Object System.Text.StringBuilder 262144
+
 function Emit([string]$line) {
-  $out.WriteLine($line)
+  [void]$script:buffer.Append($line).Append("`r`n")
+}
+
+function Flush-Snapshot {
+  if ($script:buffer.Length -eq 0) { return }
+  $out.Write($script:buffer.ToString())
   $out.Flush()
+  [void]$script:buffer.Clear()
 }
 
 $previous = Read-ScannerLock
@@ -194,10 +546,10 @@ while ($true) {
   # Exit when the app is gone, so a force-killed app cannot leave this scanner polling forever.
   if ($Parent -gt 0 -and -not (Get-Process -Id $Parent -ErrorAction SilentlyContinue)) { exit }
 
-  # The CIM network queries and the NetTCPIP module leave native allocations and
-  # handles that the managed heap does not account for; without a collection the
-  # process climbs past 240 MB within minutes. Collect between snapshots, in the
-  # idle window, so the pause is not charged to a snapshot's own timing.
+  # Every snapshot allocates several thousand short-lived strings and row
+  # buffers; without a collection the process climbed past 240 MB within
+  # minutes. Collect between snapshots, in the idle window, so the pause is not
+  # charged to a snapshot's own timing.
   [GC]::Collect()
   [GC]::WaitForPendingFinalizers()
   [GC]::Collect()
@@ -205,36 +557,22 @@ while ($true) {
   $started = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
   Emit "BEGIN`t$started`t$cores"
 
-  foreach ($p in @(Get-Process -ErrorAction SilentlyContinue)) {
-    $cpu = 0.0
-    $mem = 0.0
-    $threads = 0
-    $title = ''
-    try {
-      if ($null -ne $p.CPU) { $cpu = [math]::Round([double]$p.CPU, 3) }
-      if ($null -ne $p.WorkingSet64) { $mem = [double]$p.WorkingSet64 }
-      if ($null -ne $p.Threads) { $threads = $p.Threads.Count }
-      if (-not [string]::IsNullOrEmpty($p.MainWindowTitle)) {
-        $title = $p.MainWindowTitle
-        foreach ($ch in @("`t", "`r", "`n")) { $title = $title.Replace($ch, ' ') }
-      }
-    } catch { }
-
-    $details = Get-DoremonProcessDetails $p.Id
-    Emit "P`t$($p.Id)`t$($p.ProcessName)`t$cpu`t$mem`t$threads`t$title`t$($details.description)`t$($details.company)`t$($details.path)"
+  if ($script:procTypeReady) {
+    foreach ($line in [DoremonProcesses]::Query()) { Emit $line }
+  } else {
+    Emit-PsProcesses
   }
 
-  foreach ($c in @(Get-NetTCPConnection -ErrorAction SilentlyContinue)) {
-    $state = [string]$c.State
-    if ([string]::IsNullOrEmpty($state)) { $state = 'Listen' }
-    Emit "L`ttcp`t$($c.LocalAddress)`t$($c.LocalPort)`t$state`t$($c.OwningProcess)"
-  }
-
-  foreach ($u in @(Get-NetUDPEndpoint -ErrorAction SilentlyContinue)) {
-    Emit "L`ttudp`t$($u.LocalAddress)`t$($u.LocalPort)`tBound`t$($u.OwningProcess)"
+  $socketRows = $null
+  if ($script:socketTypeReady) { $socketRows = [DoremonSockets]::Query() }
+  if ($null -ne $socketRows) {
+    foreach ($line in $socketRows) { Emit "L`t$line" }
+  } else {
+    Emit-CimSockets
   }
 
   Emit "END`t$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"
+  Flush-Snapshot
 
   $elapsed = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $started
   $wait = $Interval - $elapsed
