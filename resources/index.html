@@ -10,14 +10,6 @@
   <body>
     <div class="app">
       <header class="topbar">
-        <div class="brand">
-          <img class="brand-logo" src="/icons/appIcon.png" alt="" />
-          <div class="brand-text">
-            <h1>Doremon</h1>
-            <p id="brandSub"><span class="live-dot" id="liveDot"></span> process &amp; port monitor</p>
-          </div>
-        </div>
-
         <div class="controls">
           <input id="search" class="search" type="search" placeholder="Filter name, pid, port…" spellcheck="false" />
           <label class="select-wrap" title="Refresh interval">
@@ -27,8 +19,21 @@
               <option value="5000">5s</option>
             </select>
           </label>
+        </div>
+        <div class="controls">
           <button id="pauseBtn" class="btn">Pause</button>
-          <button id="hideBtn" class="btn ghost" title="Hide the window and keep monitoring from the tray">Hide to tray</button>
+          <button id="settingsBtn" class="btn ghost settings-btn" title="Settings and help" aria-label="Settings and help" aria-haspopup="dialog" aria-expanded="false">
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+              <g fill="currentColor">
+                <rect x="1" y="3" width="14" height="1.6" rx="0.8" />
+                <circle cx="5" cy="3.8" r="2.2" />
+                <rect x="1" y="7.2" width="14" height="1.6" rx="0.8" />
+                <circle cx="11" cy="8" r="2.2" />
+                <rect x="1" y="11.4" width="14" height="1.6" rx="0.8" />
+                <circle cx="7" cy="12.2" r="2.2" />
+              </g>
+            </svg>
+          </button>
         </div>
       </header>
 
@@ -164,6 +169,69 @@
           <p class="empty hidden" id="alertsEmpty">No alerts yet.</p>
         </section>
       </main>
+
+      <div class="settings-backdrop hidden" id="settingsBackdrop">
+        <section class="settings-panel" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+          <header class="settings-head">
+            <h2 id="settingsTitle">Settings</h2>
+            <button type="button" class="btn tiny ghost" id="settingsClose">Close</button>
+          </header>
+          <div class="settings-body">
+            <nav class="settings-tabs" role="tablist" aria-label="Settings sections">
+              <button type="button" class="settings-tab is-active" id="settingsTabHelp" role="tab" aria-selected="true" aria-controls="settingsPanelHelp" data-settings-tab="help">How to use</button>
+              <button type="button" class="settings-tab" id="settingsTabTerms" role="tab" aria-selected="false" aria-controls="settingsPanelTerms" data-settings-tab="terms">Terminology</button>
+            </nav>
+            <div class="settings-content">
+              <section class="settings-tabpanel" id="settingsPanelHelp" role="tabpanel" aria-labelledby="settingsTabHelp" data-settings-panel="help">
+                <p>Doremon watches the processes on this machine and the ports they open. Closing the window hides it to the tray instead of quitting, so monitoring continues; <strong>Quit</strong> in the tray menu is the only way to stop it.</p>
+                <ul>
+                  <li><strong>Ports</strong> — every listening TCP socket and bound UDP endpoint. Click a row to narrow the list to its process, or click the star to pin it.</li>
+                  <li><strong>Processes</strong> — grouped by executable name. Click a group to expand its PIDs, a row to show that process's ports, or the actions column to suspend, resume or kill it.</li>
+                  <li><strong>Activity</strong> — ports that appeared or disappeared while Doremon was running. It lives in memory, so it starts empty after a restart.</li>
+                  <li><strong>Alerts</strong> — group-size and pinned-port notifications, newest first. Unread alerts raise the count on the tab and turn the tray icon red.</li>
+                </ul>
+                <p>The filter box narrows the open table by name, PID, port, address or state. The status bar shows the age of the last scan and whether it came from the native or fallback pass.</p>
+              </section>
+
+              <section class="settings-tabpanel hidden" id="settingsPanelTerms" role="tabpanel" aria-labelledby="settingsTabTerms" data-settings-panel="terms">
+                <p>Terms used in the tables, alerts and status bar.</p>
+                <dl>
+                  <dt>Process</dt>
+                  <dd>A running program. Each instance has its own PID.</dd>
+                  <dt>PID</dt>
+                  <dd>Process identifier, unique while that instance runs. Windows reuses PIDs once a process exits.</dd>
+                  <dt>Port</dt>
+                  <dd>A numbered endpoint from 0 to 65535. TCP ports carry connections; UDP ports carry datagrams.</dd>
+                  <dt>Listening / Bound</dt>
+                  <dd>A socket waiting for traffic. TCP reports <em>Listen</em>, UDP reports <em>Bound</em>.</dd>
+                  <dt>Socket</dt>
+                  <dd>Protocol, address, port and owning PID. Doremon treats <code>proto|port|pid</code> as one socket, so a process restart is a close event plus an open event.</dd>
+                  <dt>Established</dt>
+                  <dd>A TCP connection that is currently open. These appear in Ports only while <em>All sockets</em> is on.</dd>
+                  <dt>Local address</dt>
+                  <dd><code>0.0.0.0</code> or <code>::</code> means every interface, <code>127.0.0.1</code> or <code>::1</code> means this machine only, and any other address is a single interface.</dd>
+                  <dt>Event</dt>
+                  <dd>A port appearing or disappearing between two scans; the Activity tab lists them.</dd>
+                  <dt>Pin</dt>
+                  <dd>Marks a protocol and port, so Doremon notifies you when it starts or stops listening. Pinned ports that are down stay visible with the <em>Pinned</em> filter.</dd>
+                  <dt>Group</dt>
+                  <dd>Processes that share an executable name. The summary row totals their CPU, memory, ports and connections.</dd>
+                  <dt>CPU %</dt>
+                  <dd>The change in a process's cumulative CPU time between scans, normalized by core count. The <em>CPU (total)</em> stat sums every process, so it can pass 100% on a multi-core machine.</dd>
+                  <dt>Memory</dt>
+                  <dd>A process's working set. The <em>Memory</em> stat is the sum across all processes.</dd>
+                  <dt>Unknown</dt>
+                  <dd>A group with no publisher, file description or built-in explanation. Treat it as a prompt to check the executable's path.</dd>
+                  <dt>Native / fallback</dt>
+                  <dd>Which enumeration path produced the last scan. Native uses Windows APIs; fallback uses slower PowerShell cmdlets and is named beside the snapshot age.</dd>
+                  <dt>Suspended</dt>
+                  <dd>Frozen by Doremon during this session. A suspension made elsewhere is not detected.</dd>
+                </dl>
+              </section>
+            </div>
+          </div>
+        </section>
+      </div>
 
       <footer class="statusbar">
         <span class="status" id="statusScanner">Starting scanner…</span>

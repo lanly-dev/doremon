@@ -984,11 +984,6 @@
 
   function setScannerStatus(kind, detail) {
     state.scanner = { state: kind, detail: detail || '' };
-    const dot = $('liveDot');
-    dot.classList.toggle('is-live', kind === 'running');
-    dot.classList.toggle('is-paused', kind === 'paused');
-    dot.classList.toggle('is-error', kind === 'error');
-
     if (kind === 'starting') $('statusScanner').textContent = 'Starting scanner…';
     else if (kind === 'running') $('statusScanner').textContent = 'Monitoring · every ' + state.interval / 1000 + 's' + (detail ? ' · ' + detail : '');
     else if (kind === 'paused') $('statusScanner').textContent = 'Paused';
@@ -1518,6 +1513,30 @@
       });
   }
 
+  function setSettingsTab(name) {
+    document.querySelectorAll('[data-settings-tab]').forEach((button) => {
+      const active = button.dataset.settingsTab === name;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-selected', String(active));
+    });
+    document.querySelectorAll('[data-settings-panel]').forEach((panel) => {
+      panel.classList.toggle('hidden', panel.dataset.settingsPanel !== name);
+    });
+  }
+
+  function openSettings() {
+    setSettingsTab('help');
+    $('settingsBackdrop').classList.remove('hidden');
+    $('settingsBtn').setAttribute('aria-expanded', 'true');
+    $('settingsClose').focus();
+  }
+
+  function closeSettings() {
+    $('settingsBackdrop').classList.add('hidden');
+    $('settingsBtn').setAttribute('aria-expanded', 'false');
+    $('settingsBtn').focus();
+  }
+
   function wireUi() {
     $('search').addEventListener('input', (event) => {
       state.query = event.target.value.trim().toLowerCase();
@@ -1536,7 +1555,17 @@
     });
 
     $('pauseBtn').addEventListener('click', togglePause);
-    $('hideBtn').addEventListener('click', hideWindow);
+    $('settingsBtn').addEventListener('click', openSettings);
+    $('settingsClose').addEventListener('click', closeSettings);
+    $('settingsBackdrop').addEventListener('click', (event) => {
+      if (event.target === $('settingsBackdrop')) closeSettings();
+    });
+    document.querySelectorAll('[data-settings-tab]').forEach((button) => {
+      button.addEventListener('click', () => setSettingsTab(button.dataset.settingsTab));
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && !$('settingsBackdrop').classList.contains('hidden')) closeSettings();
+    });
 
     $('retryBtn').addEventListener('click', () => {
       hideError();

@@ -188,8 +188,7 @@ activating once the protocol is gone.
 | `Kill` | Terminate the process (confirmed first, then `SIGKILL`/`Stop-Process -Force`) |
 | `All sockets` | Include established TCP connections, not just listeners |
 | `Pause` | Stop the scanner (no polling while paused) |
-| `Hide to tray` | Hide the window; monitoring continues |
-| Close the window | Same as hide — the app keeps running in the tray |
+| Close the window | Hides the window; monitoring continues in the tray |
 | Tray → Start with Windows | Launch Doremon at sign-in, hidden to the tray |
 | Tray → Quit | Stop the scanner and exit |
 
