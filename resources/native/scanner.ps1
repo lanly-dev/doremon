@@ -288,8 +288,6 @@ using System.Runtime.InteropServices;
 using System.Text;
 
 public static class DoremonProcesses {
-  const int PROCESS_QUERY_INFORMATION = 0x0400;
-  const int PROCESS_VM_READ = 0x0010;
   const int PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
   const uint GW_OWNER = 4;
 
@@ -393,8 +391,7 @@ public static class DoremonProcesses {
       double cpu = 0;
       long memory = entry.Memory;
       string path = "";
-      IntPtr handle = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, pid);
-      if (handle == IntPtr.Zero) { handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid); }
+      IntPtr handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
       if (handle != IntPtr.Zero) {
         try {
           long creation, exit, kernel, user;
@@ -511,9 +508,12 @@ function Emit([string]$line) {
 
 function Flush-Snapshot {
   if ($script:buffer.Length -eq 0) { return }
-  $out.Write($script:buffer.ToString())
-  $out.Flush()
-  [void]$script:buffer.Clear()
+  try {
+    $out.Write($script:buffer.ToString())
+    $out.Flush()
+  } finally {
+    [void]$script:buffer.Clear()
+  }
 }
 
 $previous = Read-ScannerLock
@@ -557,8 +557,12 @@ while ($true) {
   $started = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
   Emit "BEGIN`t$started`t$cores"
 
+  $processRows = $null
   if ($script:procTypeReady) {
-    foreach ($line in [DoremonProcesses]::Query()) { Emit $line }
+    try { $processRows = [DoremonProcesses]::Query() } catch { $processRows = $null }
+  }
+  if ($null -ne $processRows) {
+    foreach ($line in $processRows) { Emit $line }
   } else {
     Emit-PsProcesses
   }
