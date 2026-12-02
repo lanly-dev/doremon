@@ -320,6 +320,19 @@ Native API access is limited in `neutralino.config.json` to
 
 ## Ideas for later
 
-Persisted port history, a per-process socket detail view, a tray submenu listing
-pinned ports with their state, and a tray shortcut to suspend the current top
-CPU consumer.
+- Persisted port history, so the Activity log survives restarts and the
+  watchdog's reload.
+- Quieter Activity: hide or coalesce the ephemeral UDP opens and closes that
+  currently flood it.
+- A single-instance guard that raises the running window instead of starting a
+  second monitor.
+- An opt-in alert when a new publisher-less executable starts listening.
+- A `Restart as administrator` action so protected processes and services can
+  be inspected and controlled.
+- A per-process socket detail view.
+- A tray submenu listing pinned ports with their state, and a tray shortcut to
+  suspend the current top CPU consumer.
+- A look at why the WebView2 bridge occasionally drops, so the watchdog's
+  reload is rare rather than only survivable.
+- Pinning `@neutralinojs/neu` and the Neutralino binaries to fixed versions, so
+  a build does not move under the project.

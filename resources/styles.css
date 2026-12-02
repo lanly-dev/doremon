@@ -1022,10 +1022,6 @@ select {
 }
 
 @media (max-width: 860px) {
-  .stats {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
   .search {
     width: 150px;
   }
