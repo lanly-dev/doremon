@@ -103,6 +103,12 @@
     // while the window sits in the tray, so alert read state uses this instead.
     windowVisible: false,
     lastSnapshotAt: 0,
+    // Page-load time, so a first snapshot is only called missing after the
+    // same grace period that marks later snapshots stale.
+    startedAt: Date.now(),
+    // Which passes produced the last snapshot (the scanner's M line); null when
+    // the helper does not report it.
+    snapshotSources: null,
     // Processes suspended from this app. Windows does not expose a reliable
     // "is suspended" flag, so the app remembers what it changed this session.
     suspended: new Set(),
@@ -300,6 +306,7 @@
     state.processes = processes;
     state.connTotal = connTotal;
     state.lastSnapshotAt = Date.now();
+    state.snapshotSources = snapshot.sources || null;
 
     evaluatePinned(nextListeners);
 
@@ -344,6 +351,7 @@
     renderProcesses();
     renderActivity();
     renderAlerts();
+    renderHealth();
     updateTray();
   }
 
@@ -985,6 +993,8 @@
     else if (kind === 'running') $('statusScanner').textContent = 'Monitoring · every ' + state.interval / 1000 + 's' + (detail ? ' · ' + detail : '');
     else if (kind === 'paused') $('statusScanner').textContent = 'Paused';
     else if (kind === 'error') $('statusScanner').textContent = 'Scanner not running';
+
+    renderHealth();
   }
 
   function showStatusWarning(id, label, detail) {
@@ -1040,7 +1050,6 @@
     if (state.paused) {
       Scanner.stop();
       setScannerStatus('paused');
-      $('statusUpdated').textContent = '';
     } else {
       Scanner.start(state.interval);
     }
@@ -1138,11 +1147,62 @@
     await Neutralino.app.exit();
   }
 
+  // A scanner that dies quietly looks like a quiet machine, so the status bar
+  // carries the age of the last snapshot and which pass produced it. Two
+  // intervals without one turns the dot amber; a snapshot that never arrives
+  // past the same grace period, or a stopped scanner with none, turns it red.
+  function renderHealth() {
+    const health = $('statusHealth');
+    const age = state.lastSnapshotAt ? Date.now() - state.lastSnapshotAt : null;
+    const overdueAfter = Math.max(4000, state.interval * 2 + 500);
+    const sources = state.snapshotSources;
+    const seconds = age === null ? 0 : Math.max(0, Math.round(age / 1000));
+    const ageText = seconds < 60 ? seconds + 's' : fmtAge(age);
+
+    let kind;
+    let text;
+    if (state.paused) {
+      kind = 'idle';
+      text = age === null ? 'paused · no snapshot' : 'paused · ' + ageText + ' ago';
+    } else if (age === null) {
+      if (state.scanner.state === 'error') {
+        kind = 'missing';
+        text = 'no snapshot · scanner stopped';
+      } else if (Date.now() - state.startedAt > overdueAfter) {
+        kind = 'missing';
+        text = 'no snapshot yet';
+      } else {
+        kind = 'idle';
+        text = 'waiting for first snapshot…';
+      }
+    } else if (age > overdueAfter) {
+      kind = 'stale';
+      text = 'stale · ' + ageText + ' ago';
+    } else {
+      kind = 'ok';
+      text = ageText + ' ago';
+    }
+
+    let path = '';
+    if (age !== null && sources && sources.processes && sources.sockets) {
+      path = sources.processes === sources.sockets
+        ? sources.processes
+        : sources.processes + '+' + sources.sockets;
+    }
+    $('healthText').textContent = path ? text + ' · ' + path : text;
+    health.classList.toggle('is-ok', kind === 'ok');
+    health.classList.toggle('is-stale', kind === 'stale');
+    health.classList.toggle('is-missing', kind === 'missing');
+    health.classList.toggle('is-idle', kind === 'idle');
+    health.title =
+      'Last snapshot ' + (age === null ? 'never received' : ageText + ' ago') +
+      (age !== null && sources ? ' · process pass ' + sources.processes + ', socket pass ' + sources.sockets : '') +
+      (kind === 'stale' ? ' · overdue, the scanner may be stuck' : '');
+  }
+
   function tick() {
-    if (!state.lastSnapshotAt) return;
-    const age = Date.now() - state.lastSnapshotAt;
-    $('statusUpdated').textContent = state.paused ? '' : age < 10000 ? 'Updated just now' : 'Updated ' + fmtAge(age) + ' ago';
-    if (state.scanner.state === 'running') {
+    renderHealth();
+    if (state.scanner.state === 'running' && state.lastSnapshotAt) {
       $('statusScanner').textContent = 'Monitoring · every ' + state.interval / 1000 + 's';
     }
   }

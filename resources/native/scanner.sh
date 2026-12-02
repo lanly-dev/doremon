@@ -4,6 +4,7 @@
 #   BEGIN <tsMs> <cores>
 #   P <pid> <name> <cpuSeconds> <memBytes> <threads> <title>
 #   L <proto> <address> <port> <state> <pid>
+#   M <processSource> <socketSource>
 #   END <tsMs>
 #
 # Usage: sh scanner.sh [intervalMs]
@@ -32,6 +33,13 @@ cores=$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null |
 [ -z "$cores" ] && cores=1
 
 now_ms() { echo $(($(date +%s) * 1000)); }
+
+# scan_sockets picks the first of these that is installed; report the choice in
+# the M line so the app can show which path is producing the snapshot.
+if command -v lsof >/dev/null 2>&1; then socket_tool=lsof
+elif command -v ss >/dev/null 2>&1; then socket_tool=ss
+else socket_tool=netstat
+fi
 
 scan_processes() {
   if [ "$os_name" = mac ]; then
@@ -164,6 +172,7 @@ while :; do
   printf 'BEGIN\t%s\t%s\n' "$started" "$cores"
   scan_processes
   scan_sockets
+  printf 'M\tps\t%s\n' "$socket_tool"
   printf 'END\t%s\n' "$(now_ms)"
 
   elapsed=$(($(now_ms) - started))

@@ -945,6 +945,46 @@ select {
   color: var(--ink-faint);
 }
 
+/* Snapshot freshness: blue while snapshots keep arriving, amber once one is
+   overdue, red when none has arrived. */
+.status.health {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.status.health .health-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ink-faint);
+  flex: none;
+}
+
+.status.health.is-ok .health-dot {
+  background: var(--blue-600);
+}
+
+.status.health.is-stale {
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+
+.status.health.is-stale .health-dot {
+  background: var(--bell);
+}
+
+.status.health.is-missing {
+  color: var(--red-700);
+  font-weight: 600;
+}
+
+.status.health.is-missing .health-dot {
+  background: var(--red-600);
+}
+
 .status.warning {
   min-width: 0;
   overflow: hidden;

@@ -167,7 +167,10 @@
 
       <footer class="statusbar">
         <span class="status" id="statusScanner">Starting scanner…</span>
-        <span class="status dim" id="statusUpdated"></span>
+        <span class="status health" id="statusHealth" title="Age of the last snapshot and the scanner pass in use">
+          <span class="health-dot"></span>
+          <span id="healthText">Waiting for first snapshot…</span>
+        </span>
         <span class="status warning hidden" id="statusNotify"></span>
         <span class="status warning hidden" id="statusPrefs"></span>
         <span class="status dim" id="buildLabel" title=""></span>

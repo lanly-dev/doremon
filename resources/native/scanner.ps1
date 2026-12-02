@@ -3,6 +3,7 @@
 #   BEGIN <tsMs> <cores>
 #   P <pid> <name> <cpuSeconds> <memBytes> <threads> <windowTitle> <description> <company> <path>
 #   L <proto> <address> <port> <state> <pid>
+#   M <processSource> <socketSource>
 #   END <tsMs>
 # Runs as a single long-lived process so the app never pays PowerShell startup
 # cost on every refresh.
@@ -574,6 +575,12 @@ while ($true) {
   } else {
     Emit-CimSockets
   }
+
+  # Tell the app which pass produced this snapshot, so it can show when the
+  # slower fallback is in use instead of leaving that invisible.
+  $processSource = if ($null -ne $processRows) { 'native' } else { 'fallback' }
+  $socketSource = if ($null -ne $socketRows) { 'native' } else { 'fallback' }
+  Emit "M`t$processSource`t$socketSource"
 
   Emit "END`t$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"
   Flush-Snapshot

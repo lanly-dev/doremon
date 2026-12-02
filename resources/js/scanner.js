@@ -64,6 +64,7 @@ const Scanner = (() => {
         cores: Number(fields[2]) || 1,
         processes: [],
         sockets: [],
+        sources: null,
       };
       return;
     }
@@ -95,6 +96,14 @@ const Scanner = (() => {
         state: f[4] || '',
         pid: Number(f[5]) || 0,
       });
+      return;
+    }
+
+    // Which enumeration pass produced the rows: `native`/`fallback` per pass on
+    // Windows, `ps` plus the socket tool on POSIX.
+    if (tag === 'M') {
+      const f = line.split('\t');
+      partial.sources = { processes: f[1] || '', sockets: f[2] || '' };
       return;
     }
 
