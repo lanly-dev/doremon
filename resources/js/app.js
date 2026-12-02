@@ -1212,11 +1212,19 @@
       if (Array.isArray(prefs.alertedGroups)) {
         state.alertedGroups = new Set(prefs.alertedGroups.filter((name) => typeof name === 'string'));
       }
+      // Builds before the native socket pass labelled UDP pins `tudp`, a name the
+      // scanner no longer reports. Rewrite those pins to `udp` or they would read
+      // as down and alert on the first snapshot.
+      let pinsMigrated = false;
       if (Array.isArray(prefs.pinned)) {
         state.pinned = new Map();
         for (const item of prefs.pinned) {
           if (!item || typeof item.port !== 'number') continue;
-          const proto = String(item.proto || 'tcp').toLowerCase();
+          let proto = String(item.proto || 'tcp').toLowerCase();
+          if (proto === 'tudp') {
+            proto = 'udp';
+            pinsMigrated = true;
+          }
           state.pinned.set(pinKey(proto, item.port), { proto, port: item.port, up: null });
         }
       }
@@ -1233,6 +1241,9 @@
           }));
         recountUnread();
       }
+      // Persist the rewrite once the whole file has loaded, so the save carries
+      // the values parsed above rather than defaults for the blocks not yet read.
+      if (pinsMigrated) savePrefs();
     } catch (error) {
       // The value is unusable. Leave a trace; the next save replaces it with
       // the defaults loaded above.
