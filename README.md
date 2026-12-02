@@ -204,7 +204,7 @@ long-lived helper process that streams snapshots, instead of spawning a tool on
 every refresh (a PowerShell start-up alone costs ~1 second):
 
 ```
-resources/native/scanner.ps1   # Windows: Get-Process + Get-NetTCPConnection + Get-NetUDPEndpoint
+resources/native/scanner.ps1   # Windows: native process + socket passes, cmdlet fallbacks
 resources/native/scanner.sh    # macOS/Linux: ps + lsof (ss fallback)
 ```
 
@@ -213,6 +213,39 @@ temp directory (resources may live inside a bundle rather than on disk) and
 started through `Neutralino.os.spawnProcess`. Its stdout is read incrementally
 via the `spawnedProcess` event. If the helper dies, the app restarts it with
 backoff and shows the error in the UI.
+
+### Windows enumeration
+
+The Windows scanner enumerates with two C# classes it compiles once at start-up
+through `Add-Type`, instead of running cmdlets on every snapshot:
+
+- **Processes** — `Process.GetProcesses()` gives every PID, name, working set and
+  thread count. CPU time and image path come from `OpenProcess` with
+  `PROCESS_QUERY_LIMITED_INFORMATION`, then `GetProcessTimes` and
+  `QueryFullProcessImageName`; a process that denies even that access reports no
+  path and zero CPU instead of failing the snapshot. Window titles come from one
+  `EnumWindows` pass — the first visible, unowned top-level window per PID — and
+  each executable's version resource is read once per scanner run and cached by
+  path.
+- **Sockets** — `GetExtendedTcpTable` and `GetExtendedUdpTable` from
+  `iphlpapi.dll` return every socket with its owning PID, one call per table and
+  address family, IPv4 and IPv6. The `NetTCPIP` cmdlets behind
+  `Get-NetTCPConnection` spend roughly 500 ms of wall time and 65 ms of CPU per
+  snapshot inside CIM; the extended tables answer the same question in a few
+  milliseconds. A table that grows between its sizing call and the read is
+  retried, and a table that still cannot be read in full fails the pass instead
+  of returning a short list, because a missing socket would read as a closed
+  port.
+
+Both passes have a cmdlet fallback: for a host where the type cannot be
+compiled, and for a cycle whose pass fails.
+
+- `Emit-PsProcesses` walks `Get-Process`, paying a handle open and a window
+  enumeration per row.
+- `Emit-CimSockets` walks `Get-NetTCPConnection` and `Get-NetUDPEndpoint`.
+
+Fallback rows use the same stream protocol, so nothing downstream needs a
+special case; only the slower cycle hints that one ran.
 
 A port's identity is `proto|port|pid`, and multiple bind addresses for the same
 socket (for example `127.0.0.1` and `0.0.0.0`) are merged into one row. A process
@@ -226,6 +259,7 @@ The helper emits tab-separated lines, one snapshot at a time:
 BEGIN <tsMs> <cores>
 P <pid> <name> <cpuSeconds> <memBytes> <threads> <windowTitle> [<description> <company> <path>]
 L <proto> <address> <port> <state> <pid>
+M <processSource> <socketSource>
 END <tsMs>
 ```
 
@@ -234,6 +268,11 @@ END <tsMs>
 The Windows scanner appends the executable's file description, company name and
 path; the POSIX scanner leaves those fields empty, and the UI falls back to its
 name-based descriptions.
+
+`M` names the passes behind the snapshot: `native` or `fallback` per pass on
+Windows, `ps` plus the socket tool on POSIX. The status bar pairs it with the
+age of the last snapshot and marks that amber once two intervals pass without a
+new one, or red when no snapshot has arrived.
 
 You can run the scanner directly to see what the app sees:
 
