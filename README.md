@@ -133,10 +133,12 @@ same state as closing the window to the tray afterwards. `--autostart` is
 Doremon's marker on that Run-key command: a start carrying it which finds a copy
 already running exits quietly, while a manual start — even one that also uses
 `--window-hidden` from a shortcut — still raises the running window and shows the
-prompt. The item is ticked while the entry
-exists and removes it when clicked again; the state is read back from the
-registry at start-up, so a change made outside the app is reflected too. This
-needs the packaged executable — under `neu run` the toggle refuses, because the
+prompt. An entry for the running executable that predates `--autostart` is
+upgraded in place at the next start, so an older install stops prompting at
+logon without touching the toggle. The item is ticked while the entry exists and
+removes it when clicked again; the state is read back from the registry at
+start-up, so a change made outside the app is reflected too. This needs the
+packaged executable — under `neu run` the toggle refuses, because the
 development binary is not the app.
 
 If you would rather not touch the registry, a shortcut in the per-user Startup
@@ -173,8 +175,7 @@ saved pins, so every launch first checks whether Doremon is already running.
 If the probe itself fails, the launch continues and the failure is shown in the
 status bar and recorded in Alerts, since a second copy may now be running. The
 check is not an OS-level lock, so two launches within the same instant can both
-claim the slot; and it is Windows-only. A Run-key entry written before
-`--autostart` existed prompts like a manual start until the toggle rewrites it.
+claim the slot; and it is Windows-only.
 
 ## Notification registration
 

@@ -1,6 +1,8 @@
 # Doremon "Start with Windows" helper.
 # Reads or edits the per-user Run key that launches the app at sign-in.
 # Prints "ON"/"OFF" for -Action status, "OK" after a change, or "ERR:<message>".
+# status also appends --autostart to this executable's entry from before that
+# marker existed.
 #
 # -Action status|enable|disable -ParentPid <app pid>
 
@@ -28,6 +30,21 @@ try {
   }
 
   if ($Action -eq 'status') {
+    # Older versions wrote the Run key without --autostart, so a logon start
+    # looked manual and prompted. Upgrade that entry in place, but only when it
+    # points at this executable: another copy's or a wrapper's entry is not ours
+    # to rewrite. A locked key keeps its value and still reports ON; matching is
+    # case-sensitive like the guard's test.
+    $ownsEntry = $false
+    if ($registered -and $ParentPid -gt 0) {
+      try {
+        $selfPath = (Get-Process -Id $ParentPid -ErrorAction Stop).Path
+        $ownsEntry = $registered.StartsWith('"' + $selfPath + '"', [StringComparison]::OrdinalIgnoreCase)
+      } catch { }
+    }
+    if ($ownsEntry -and $registered -cnotmatch '(^|\s)--autostart(\s|$)') {
+      try { Set-ItemProperty -Path $runKey -Name $valueName -Value ($registered.TrimEnd() + ' --autostart') } catch { }
+    }
     $out.WriteLine($(if ($registered) { 'ON' } else { 'OFF' }))
     exit 0
   }
