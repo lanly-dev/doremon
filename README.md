@@ -43,7 +43,9 @@ pinned ports and alerts. The app and tray icons are the same mark in miniature.
 - **Open/close tracking** — each snapshot is diffed against the previous one, so a
   port that appears or disappears becomes an event with a timestamp, the port, the
   protocol and the owning process. This is the part a plain `netstat` run cannot
-  show you.
+  show you. The **Hide UDP churn** toggle in the Activity header leaves UDP
+  opens and closes out of the log (pinned ports and TCP events are always
+  shown) and reports how many events it has hidden.
 - **Tray menu** — status line (including how many pinned ports are down), open
   window, pause/resume monitoring, start with Windows, quit. The count portion
   refreshes every 30 seconds so the native menu is not rebuilt on every
@@ -321,8 +323,6 @@ Native API access is limited in `neutralino.config.json` to
 
 - Persisted port history, so the Activity log survives restarts and the
   watchdog's reload.
-- Quieter Activity: hide or coalesce the ephemeral UDP opens and closes that
-  currently flood it.
 - A single-instance guard that raises the running window instead of starting a
   second monitor.
 - An opt-in alert when a new publisher-less executable starts listening.

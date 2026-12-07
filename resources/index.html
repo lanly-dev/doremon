@@ -154,7 +154,10 @@
         <section class="panel" id="panel-activity">
           <div class="activity-head">
             <span id="activitySummary">Ports that open and close while Doremon is running show up here.</span>
-            <button class="btn tiny ghost" id="clearEvents">Clear</button>
+            <div class="activity-actions">
+              <label class="toggle" title="Leave UDP opens and closes out of this log. Pinned ports and TCP events are always shown."><input type="checkbox" id="hideUdp" /><span>Hide UDP churn</span></label>
+              <button class="btn tiny ghost" id="clearEvents">Clear</button>
+            </div>
           </div>
           <ul class="events" id="eventsList"></ul>
           <p class="empty hidden" id="eventsEmpty">No port events yet.</p>

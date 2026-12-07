@@ -80,6 +80,10 @@
     showAllSockets: false,
     pinOnly: false,
     unknownOnly: false,
+    // "Hide UDP churn" keeps UDP opens/closes out of the log; pinned ports are
+    // exempt and the Activity header reports the tally.
+    hideUdp: false,
+    hiddenUdp: 0,
     // Pinned ports: proto|port -> { proto, port, up }. `up` stays null until the
     // first snapshot, so launching the app never alerts about existing ports.
     pinned: new Map(),
@@ -183,6 +187,9 @@
   const pinKey = (proto, port) => String(proto).toLowerCase() + '|' + port;
 
   const isPinned = (proto, port) => state.pinned.has(pinKey(proto, port));
+
+  // UDP churn is the noisy part of the log; TCP and pinned-port events always pass.
+  const hidesEvent = (entry) => state.hideUdp && entry.proto === 'udp' && !isPinned(entry.proto, entry.port);
 
   function togglePin(proto, port) {
     const key = pinKey(proto, port);
@@ -328,7 +335,11 @@
 
   function recordEvents(records, kind, ts) {
     if (!records.length) return;
-    const entries = records.map((record) => ({
+    state.eventCount += records.length;
+    const visible = records.filter((record) => !hidesEvent(record));
+    state.hiddenUdp += records.length - visible.length;
+    if (!visible.length) return;
+    const entries = visible.map((record) => ({
       id: ++state.eventSeq,
       ts,
       kind,
@@ -340,7 +351,6 @@
     }));
     state.events = entries.reverse().concat(state.events);
     if (state.events.length > EVENT_LIMIT) state.events.length = EVENT_LIMIT;
-    state.eventCount += entries.length;
   }
 
   /* ----------------------------------------------------------------- render */
@@ -684,10 +694,18 @@
   function renderActivity() {
     const list = $('eventsList');
     const events = state.events.slice(0, EVENT_RENDER_LIMIT);
+    const hiddenLabel = state.hiddenUdp === 1 ? '1 UDP event hidden' : state.hiddenUdp + ' UDP events hidden';
     $('eventsEmpty').classList.toggle('hidden', events.length > 0);
-    $('activitySummary').textContent = events.length
+    $('eventsEmpty').textContent =
+      state.hideUdp && state.hiddenUdp > 0
+        ? 'No visible port events. ' + hiddenLabel + ' by the filter.'
+        : 'No port events yet.';
+    let summary = events.length
       ? state.events.length + ' events · ports are tracked while Doremon runs'
       : 'Ports that open and close while Doremon is running show up here.';
+    // Keep the filter's effect visible, not just its checkbox.
+    if (state.hideUdp) summary += ' · ' + hiddenLabel;
+    $('activitySummary').textContent = summary;
 
     list.innerHTML = events
       .map(
@@ -1257,6 +1275,7 @@
       if (!prefs || typeof prefs !== 'object' || Array.isArray(prefs)) throw new Error('not a JSON object');
       if ([1000, 2000, 5000].includes(prefs.interval)) state.interval = prefs.interval;
       if (typeof prefs.showAllSockets === 'boolean') state.showAllSockets = prefs.showAllSockets;
+      if (typeof prefs.hideUdp === 'boolean') state.hideUdp = prefs.hideUdp;
       if (['ports', 'processes', 'activity', 'alerts'].includes(prefs.tab)) state.tab = prefs.tab;
       if (typeof prefs.pinOnly === 'boolean') state.pinOnly = prefs.pinOnly;
       if (typeof prefs.unknownOnly === 'boolean') state.unknownOnly = prefs.unknownOnly;
@@ -1310,6 +1329,7 @@
     return JSON.stringify({
       interval: state.interval,
       showAllSockets: state.showAllSockets,
+      hideUdp: state.hideUdp,
       tab: state.tab,
       pinOnly: state.pinOnly,
       unknownOnly: state.unknownOnly,
@@ -1579,6 +1599,19 @@
       render();
     });
 
+    $('hideUdp').addEventListener('change', (event) => {
+      state.hideUdp = event.target.checked;
+      if (state.hideUdp) {
+        // Turning the filter on clears the UDP churn already listed; the tally
+        // keeps those removals visible in the header.
+        const kept = state.events.filter((entry) => !hidesEvent(entry));
+        state.hiddenUdp += state.events.length - kept.length;
+        state.events = kept;
+      }
+      savePrefs();
+      renderActivity();
+    });
+
     $('pinOnly').addEventListener('change', (event) => {
       state.pinOnly = event.target.checked;
       savePrefs();
@@ -1605,6 +1638,7 @@
     $('clearEvents').addEventListener('click', () => {
       state.events = [];
       state.eventCount = 0;
+      state.hiddenUdp = 0;
       renderStats();
       renderActivity();
     });
@@ -1734,6 +1768,7 @@
 
     $('interval').value = String(state.interval);
     $('allSockets').checked = state.showAllSockets;
+    $('hideUdp').checked = state.hideUdp;
     $('pinOnly').checked = state.pinOnly;
     $('unknownOnly').checked = state.unknownOnly;
     $('groupLimit').value = String(state.groupLimit);

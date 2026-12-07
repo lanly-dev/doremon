@@ -775,6 +775,13 @@ select {
   font-size: 11px;
 }
 
+.activity-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+
 .events {
   flex: 1;
   min-height: 0;
