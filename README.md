@@ -368,6 +368,11 @@ Native API access is limited in `neutralino.config.json` to
 - A `Restart as administrator` action so protected processes and services can
   be inspected and controlled.
 - A per-process socket detail view.
+- A memory profile for a process or app: sample private bytes, handle count,
+  GDI/USER objects and threads over time, and call out sustained growth without
+  claiming a heap-level leak. Pointing the same profile at Doremon's own
+  process tree, including its WebView2 helpers, would let the monitor check
+  itself.
 - A tray submenu listing pinned ports with their state, and a tray shortcut to
   suspend the current top CPU consumer.
 - A look at why the WebView2 bridge occasionally drops, so the watchdog's
