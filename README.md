@@ -51,6 +51,10 @@ pinned ports and alerts. The app and tray icons are the same mark in miniature.
   refreshes every 30 seconds so the native menu is not rebuilt on every
   snapshot; state changes still update immediately. Closing the window hides it
   to the tray instead of quitting.
+- **Single instance** — on Windows, starting Doremon while it is already
+  running brings the existing window back and exits, so two monitors never
+  compete for the scanner, the tray icon or the pins. A start from the
+  autostart entry exits quietly instead of pulling a window open.
 - **Link between the two views** — click a process to see only the ports it owns;
   click a port to isolate its owner. An "All sockets" toggle adds established
   connections on top of listeners.
@@ -123,11 +127,15 @@ with just `doremon-win_x64.exe`.
 
 `Tray → Start with Windows` registers Doremon in the current user's Run key and
 launches it with `--window-hidden`, so at sign-in it comes up in the tray without
-showing a window. The item is ticked while the entry exists and removes it when
-clicked again; the state is read back from the registry at start-up, so a change
-made outside the app is reflected too. This needs the packaged executable —
-under `neu run` the toggle refuses, because the development binary is not the
-app.
+showing a window. `--window-hidden` is Neutralino's own switch, not an option
+Doremon parses: it makes the framework create the window hidden, the same state
+as closing the window to the tray afterwards. Doremon only reads it back from
+`NL_ARGS` so that a start from the Run key which finds a copy already running
+exits quietly instead of raising that window. The item is ticked while the entry
+exists and removes it when clicked again; the state is read back from the
+registry at start-up, so a change made outside the app is reflected too. This
+needs the packaged executable — under `neu run` the toggle refuses, because the
+development binary is not the app.
 
 If you would rather not touch the registry, a shortcut in the per-user Startup
 folder works as well: keep the executable in a permanent, writable folder (e.g.
@@ -323,8 +331,6 @@ Native API access is limited in `neutralino.config.json` to
 
 - Persisted port history, so the Activity log survives restarts and the
   watchdog's reload.
-- A single-instance guard that raises the running window instead of starting a
-  second monitor.
 - An opt-in alert when a new publisher-less executable starts listening.
 - A `Restart as administrator` action so protected processes and services can
   be inspected and controlled.

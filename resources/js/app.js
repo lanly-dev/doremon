@@ -1157,6 +1157,7 @@
     }
     // The last pin or tab change is saved asynchronously; let it land first.
     await prefsWrite.catch(() => {});
+    await Instance.release();
     await Neutralino.app.exit();
   }
 
@@ -1756,6 +1757,12 @@
 
   async function init() {
     Neutralino.init();
+    // Two monitors would fight over the scanner lock, the tray icon and the
+    // pins; a second launch raises the running window and leaves.
+    if ((await Instance.guard()) === 'secondary') {
+      await Neutralino.app.exit();
+      return;
+    }
     setInterval(checkNativeBridge, BRIDGE_CHECK_MS);
     reportBridgeFailure();
     wireUi();
