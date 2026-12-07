@@ -52,9 +52,9 @@ pinned ports and alerts. The app and tray icons are the same mark in miniature.
   snapshot; state changes still update immediately. Closing the window hides it
   to the tray instead of quitting.
 - **Single instance** — on Windows, starting Doremon while it is already
-  running brings the existing window back and exits, so two monitors never
-  compete for the scanner, the tray icon or the pins. A start from the
-  autostart entry exits quietly instead of pulling a window open.
+  running brings the existing window back, says so in a short prompt and exits,
+  so two monitors never compete for the scanner, the tray icon or the pins. A
+  start from the autostart entry exits quietly instead of prompting at logon.
 - **Link between the two views** — click a process to see only the ports it owns;
   click a port to isolate its owner. An "All sockets" toggle adds established
   connections on top of listeners.
@@ -126,12 +126,14 @@ with just `doremon-win_x64.exe`.
 ## Start with Windows
 
 `Tray → Start with Windows` registers Doremon in the current user's Run key and
-launches it with `--window-hidden`, so at sign-in it comes up in the tray without
-showing a window. `--window-hidden` is Neutralino's own switch, not an option
-Doremon parses: it makes the framework create the window hidden, the same state
-as closing the window to the tray afterwards. Doremon only reads it back from
-`NL_ARGS` so that a start from the Run key which finds a copy already running
-exits quietly instead of raising that window. The item is ticked while the entry
+launches it with `--window-hidden --autostart`, so at sign-in it comes up in the
+tray without showing a window. `--window-hidden` is Neutralino's own switch, not
+an option Doremon parses: it makes the framework create the window hidden, the
+same state as closing the window to the tray afterwards. `--autostart` is
+Doremon's marker on that Run-key command: a start carrying it which finds a copy
+already running exits quietly, while a manual start — even one that also uses
+`--window-hidden` from a shortcut — still raises the running window and shows the
+prompt. The item is ticked while the entry
 exists and removes it when clicked again; the state is read back from the
 registry at start-up, so a change made outside the app is reflected too. This
 needs the packaged executable — under `neu run` the toggle refuses, because the
@@ -143,6 +145,36 @@ folder works as well: keep the executable in a permanent, writable folder (e.g.
 it), press `Win+R`, run `shell:startup`, and drop the shortcut into the folder
 that opens. Startup entries are per user; `shell:common startup` (as
 administrator) covers every account.
+
+## Single instance
+
+Two copies would fight over the scanner's per-app lock, the tray icon and the
+saved pins, so every launch first checks whether Doremon is already running.
+
+- The running copy records its pid in `.storage/instance` beside its
+  preferences. A launch that finds no file, or its own pid (which is what a
+  watchdog reload of the page looks like), claims the file and continues.
+- A different pid is trusted only after `native/instance.ps1` confirms that
+  process still exists and runs the same executable. A dead pid, or one Windows
+  recycled for another program, is simply claimed by the new launch. The probe
+  compares image paths and falls back to the image name when an elevated copy
+  hides its path.
+- A real duplicate hides its own window, calls `notify.ps1 -Raise` once to show
+  and focus the running window — the same Win32 path a notification click uses —
+  then shows the short `Doremon is already running.` prompt and exits. It never
+  starts the scanner, a tray icon or notification setup.
+- A launch carrying `--autostart`, which is what the Run key writes, exits
+  silently instead. A manual start is never silenced, even when it also carries
+  `--window-hidden`.
+- Quit deletes the pid file when it still belongs to that process, so the next
+  launch is immediate. A crash leaves the file behind and costs the next launch
+  one probe.
+
+If the probe itself fails, the launch continues and the failure is shown in the
+status bar and recorded in Alerts, since a second copy may now be running. The
+check is not an OS-level lock, so two launches within the same instant can both
+claim the slot; and it is Windows-only. A Run-key entry written before
+`--autostart` existed prompts like a manual start until the toggle rewrites it.
 
 ## Notification registration
 

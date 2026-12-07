@@ -186,7 +186,7 @@
             </nav>
             <div class="settings-content">
               <section class="settings-tabpanel" id="settingsPanelHelp" role="tabpanel" aria-labelledby="settingsTabHelp" data-settings-panel="help">
-                <p>Doremon watches the processes on this machine and the ports they open. Closing the window hides it to the tray instead of quitting, so monitoring continues; <strong>Quit</strong> in the tray menu is the only way to stop it. On Windows, starting Doremon again brings the running window back instead of starting a second copy.</p>
+                <p>Doremon watches the processes on this machine and the ports they open. Closing the window hides it to the tray instead of quitting, so monitoring continues; <strong>Quit</strong> in the tray menu is the only way to stop it. On Windows, starting Doremon again brings the running window back with a short prompt instead of starting a second copy.</p>
                 <ul>
                   <li><strong>Ports</strong> — every listening TCP socket and bound UDP endpoint. Click a row to narrow the list to its process, or click the star to pin it.</li>
                   <li><strong>Processes</strong> — grouped by executable name. Click a group to expand its PIDs, a row to show that process's ports, or the actions column to suspend, resume or kill it.</li>
@@ -244,6 +244,7 @@
         </span>
         <span class="status warning hidden" id="statusNotify"></span>
         <span class="status warning hidden" id="statusPrefs"></span>
+        <span class="status warning hidden" id="statusInstance"></span>
         <span class="status dim" id="buildLabel" title=""></span>
         <span class="status dim hint" id="statusHint">Close the window to keep monitoring from the tray.</span>
       </footer>

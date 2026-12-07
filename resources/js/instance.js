@@ -3,9 +3,10 @@
 // Neutralino starts a new process for every launch, and two monitors would
 // fight over the scanner's per-app lock, the tray icon and the pinned-port
 // alerts. The running copy records its pid next to its preferences; a later
-// launch probes that pid, asks the running window to show itself and exits.
+// launch probes that pid, raises the running window, says why it is closing and
+// exits.
 //
-// Deleting the file on quit keeps the ordinary launch free of native calls.
+// Deleting the file on quit keeps the ordinary launch from paying for a probe.
 // Only a crashed copy leaves a file behind, and that costs the next launch one
 // probe to learn the pid is gone.
 
@@ -46,11 +47,13 @@ const Instance = (() => {
         name: PROBE.name,
         args: ['-TargetPid', String(pid), '-SelfPid', String(self)],
       });
-      return verdict === 'ALIVE';
+      return { running: verdict === 'ALIVE' };
     } catch (error) {
-      // A broken probe must not keep Doremon from starting.
-      Neutralino.debug.log('Single-instance probe failed: ' + ((error && error.message) || error), 'WARNING');
-      return false;
+      // A broken probe must not keep Doremon from starting, but the caller
+      // reports it instead of letting two monitors start silently.
+      const message = (error && error.message) || String(error);
+      Neutralino.debug.log('Single-instance probe failed: ' + message, 'WARNING');
+      return { running: false, error: message };
     }
   }
 
@@ -63,23 +66,41 @@ const Instance = (() => {
     }
   }
 
-  // A start from the autostart entry belongs in the tray, so it must not pull a
-  // window open at logon just because a copy is already running.
-  const quietStart = () => typeof NL_ARGS !== 'undefined' && NL_ARGS.includes('--window-hidden');
+  async function prompt(message) {
+    try {
+      await Neutralino.os.showMessageBox('Doremon', message, 'OK', 'INFO');
+    } catch (error) {
+      Neutralino.debug.log('Could not show the single-instance prompt: ' + ((error && error.message) || error), 'WARNING');
+    }
+  }
 
   async function guard() {
-    if (ScriptRunner.platform() !== 'Windows') return 'primary';
+    if (ScriptRunner.platform() !== 'Windows') return { role: 'primary' };
     const self = await selfPid();
-    if (!self) return 'primary';
+    if (!self) return { role: 'primary' };
 
     const saved = await readPid();
+    let error = '';
     // A watchdog reload keeps the process id, so an equal pid means this copy.
-    if (saved && saved !== self && (await alive(saved, self))) {
-      if (!quietStart()) await reveal(saved);
-      return 'secondary';
+    if (saved && saved !== self) {
+      const probe = await alive(saved, self);
+      if (probe.running) {
+        // The Run key's --autostart marker keeps a logon start quiet; a manual
+        // start still gets the prompt, even when it also passes --window-hidden.
+        if (!NL_ARGS.includes('--autostart')) {
+          // The duplicate's own window is only a flash behind the running one.
+          await Neutralino.window.hide().catch(() => {});
+          // One attempt to show the running window, then the prompt regardless:
+          // the user is told why this launch is closing.
+          await reveal(saved);
+          await prompt('Doremon is already running.');
+        }
+        return { role: 'secondary' };
+      }
+      error = probe.error || '';
     }
     await claim(self);
-    return 'primary';
+    return { role: 'primary', error };
   }
 
   async function release() {

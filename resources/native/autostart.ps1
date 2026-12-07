@@ -43,7 +43,9 @@ try {
   if (-not $process -or -not $process.Path) { Fail 'Could not locate the Doremon executable.' }
 
   # --window-hidden is a Neutralino flag: the app starts in the tray, no window.
-  $command = '"' + $process.Path + '" --window-hidden'
+  # --autostart is Doremon's own marker, so the single-instance guard can keep
+  # this launch quiet without silencing manual starts that use --window-hidden.
+  $command = '"' + $process.Path + '" --window-hidden --autostart'
   if (-not (Test-Path -Path $runKey)) { New-Item -Path $runKey -Force | Out-Null }
   Set-ItemProperty -Path $runKey -Name $valueName -Value $command
   $out.WriteLine('OK')

@@ -1021,20 +1021,10 @@
     $(id).classList.add('hidden');
   }
 
-  // A failed setup may leave notifications unclickable. Keep that in the status
-  // bar for the rest of the session, and record it in Alerts so the unread badge
-  // and the red tray icon carry it while the window is hidden.
-  async function reportNotificationFailure(message) {
-    const title = 'Clickable notification setup failed';
-    const body = 'Toast setup failed: ' + message + '. Clicking a notification may not bring Doremon back. Restarting Doremon tries again.';
-    const notice = $('statusNotify');
-    notice.textContent = title;
-    notice.title = body;
-    notice.classList.remove('hidden');
-    await syncWindowVisibility();
-    // Setup is retried every launch, so the same failure coming back is current
-    // news. Reuse its stored row instead of stacking duplicates, but make it
-    // unread unless the Alerts tab is on screen right now.
+  // Setup and instance failures both come back on later launches, so the same
+  // message is current news. Reuse its stored row instead of stacking
+  // duplicates, but make it unread unless the Alerts tab is on screen right now.
+  function upsertSystemAlert(title, body) {
     const known = state.alerts.find((alert) => alert.kind === 'system' && alert.title === title && alert.body === body);
     if (known) {
       known.ts = Date.now();
@@ -1044,6 +1034,32 @@
       return;
     }
     recordAlert('system', title, body);
+  }
+
+  // A failed setup may leave notifications unclickable. Keep that in the status
+  // bar for the rest of the session, and record it in Alerts so the unread badge
+  // and the red tray icon carry it while the window is hidden.
+  async function reportNotificationFailure(message) {
+    const title = 'Clickable notification setup failed';
+    const body = 'Toast setup failed: ' + message + '. Clicking a notification may not bring Doremon back. Restarting Doremon tries again.';
+    showStatusWarning('statusNotify', title, body);
+    await syncWindowVisibility();
+    upsertSystemAlert(title, body);
+  }
+
+  // The single-instance probe runs before preferences load, so its failure is
+  // reported once the app is up: the status bar for this session, and an Alerts
+  // entry so the notice survives and the unread badge carries it.
+  function reportInstanceFailure(message) {
+    const title = 'Single-instance check failed';
+    // Helper errors arrive with newlines and a trailing period of their own.
+    const detail = message
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/\.$/, '');
+    const body = 'Could not verify whether Doremon is already running: ' + detail + '. This launch continued, so a second copy may be running.';
+    showStatusWarning('statusInstance', title, body);
+    upsertSystemAlert(title, body);
   }
 
   function showError(message) {
@@ -1758,8 +1774,9 @@
   async function init() {
     Neutralino.init();
     // Two monitors would fight over the scanner lock, the tray icon and the
-    // pins; a second launch raises the running window and leaves.
-    if ((await Instance.guard()) === 'secondary') {
+    // pins; a second launch raises the running window, says so and leaves.
+    const instance = await Instance.guard();
+    if (instance.role === 'secondary') {
       await Neutralino.app.exit();
       return;
     }
@@ -1772,6 +1789,7 @@
     await syncWindowVisibility();
 
     Notifier.onSetupFailure(reportNotificationFailure);
+    if (instance.error) reportInstanceFailure(instance.error);
 
     $('interval').value = String(state.interval);
     $('allSockets').checked = state.showAllSockets;

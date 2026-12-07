@@ -20,12 +20,9 @@ $ErrorActionPreference = 'Stop'
 $out = [Console]::Out
 
 # The parameter cannot be called $Pid: that is the automatic variable holding
-# this script's own process id, which is PowerShell rather than Doremon.
-if ($TargetPid -le 0 -or $SelfPid -le 0) {
-  $out.WriteLine('ERR:missing pid')
-  exit 1
-}
-
+# this script's own process id, which is PowerShell rather than Doremon. The
+# guard only probes pids it has already validated, and $SelfPid is its own live
+# process, so neither argument needs a missing-value branch here.
 try {
   $target = Get-Process -Id $TargetPid -ErrorAction SilentlyContinue
   if (-not $target) {
@@ -33,16 +30,12 @@ try {
     exit 0
   }
   $self = Get-Process -Id $SelfPid -ErrorAction SilentlyContinue
-  if (-not $self) {
-    $out.WriteLine('ERR:cannot resolve the calling process')
-    exit 1
-  }
 
   # The image path is the precise test, but an elevated copy hides its path
   # from an unelevated caller. The image name still separates Doremon from an
   # unrelated program that inherited the id.
   $targetPath = $null
-  try { $targetPath = $target.Path } catch { $targetPath = $null }
+  try { $targetPath = $target.Path } catch { }
   if ($targetPath) {
     $out.WriteLine($(if ($targetPath -eq $self.Path) { 'ALIVE' } else { 'GONE' }))
   } else {
