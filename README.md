@@ -389,15 +389,7 @@ Native API access is limited in `neutralino.config.json` to
   GDI/USER objects and threads over time, and call out sustained growth without
   claiming a heap-level leak. Pointing the same profile at Doremon's own
   process tree, including its WebView2 helpers, would let the monitor check
-  itself. Planned use:
-  1. Select a process or app group in **Processes** and choose **Profile
-     memory**.
-  2. Keep the app open while Doremon samples private bytes, handles, GDI/USER
-     objects and threads.
-  3. Choose **Stop** and read the result: stable, or a leak suspect when the
-     trend keeps rising.
-  4. To check Doremon, choose **Profile Doremon** in Settings. This samples
-     Doremon's own process tree, WebView2 helpers included.
+  itself.
 - A tray submenu listing pinned ports with their state, and a tray shortcut to
   suspend the current top CPU consumer.
 - A look at why the WebView2 bridge occasionally drops, so the watchdog's
