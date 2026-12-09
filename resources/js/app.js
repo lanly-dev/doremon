@@ -1159,11 +1159,21 @@
     renderAlerts();
   }
 
+  // Both ends use one unit, so a range that crosses 1 GB (1015 MB–1.05 GB)
+  // reads as 0.99–1.05 GB and is easy to compare.
+  function fmtMemoryRange(low, high) {
+    const useGb = Math.max(low, high) >= 1073741824;
+    const unit = useGb ? 1073741824 : 1048576;
+    const digits = useGb ? 2 : 1;
+    const text = (value) => (value / unit).toFixed(digits);
+    return text(low) + '–' + text(high) + (useGb ? ' GB' : ' MB');
+  }
+
   // Memory is the group's total across its processes. The source is the
   // executable path of a member; protected processes expose none.
   function alertFactsHtml(alert) {
     const hasMem = Number.isFinite(alert.memHigh) && alert.memHigh > 0;
-    const mem = hasMem ? 'memory ' + fmtBytes(alert.memLow) + '–' + fmtBytes(alert.memHigh) : '';
+    const mem = hasMem ? 'memory ' + fmtMemoryRange(alert.memLow, alert.memHigh) : '';
     const paths = Array.isArray(alert.sources) && alert.sources.length
       ? alert.sources
       : alert.source
