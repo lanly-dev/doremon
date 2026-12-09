@@ -39,7 +39,8 @@
       "hidden": false,
       "resizable": true,
       "skipTaskbar": false,
-      "exitProcessOnClose": false
+      "exitProcessOnClose": false,
+      "webviewArgs": "--disable-background-timer-throttling --disable-renderer-backgrounding --disable-features=IntensiveWakeUpThrottling"
     }
   },
   "cli": {

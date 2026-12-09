@@ -328,6 +328,21 @@ powershell -NoProfile -ExecutionPolicy Bypass -File resources/native/scanner.ps1
 sh resources/native/scanner.sh 2000
 ```
 
+### Hidden window and the bridge watchdog
+
+Closing the window hides it, but the page keeps running. It probes the native
+bridge every 30 seconds and reloads itself when the probe times out, because
+Neutralino's webview client does not reconnect after its socket drops.
+
+Windows can freeze a hidden WebView2 page after sleep. That stops those timers
+and leaves the tray menu dead until the window is shown. The `webviewArgs`
+setting under `modes.window` in `neutralino.config.json` therefore starts
+WebView2 with `--disable-background-timer-throttling`,
+`--disable-renderer-backgrounding` and
+`--disable-features=IntensiveWakeUpThrottling`.
+Keep these flags: without them the watchdog cannot run while the window is
+hidden, and a wake from sleep can leave the tray unresponsive.
+
 ## Project layout
 
 ```
