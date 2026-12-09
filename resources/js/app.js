@@ -934,13 +934,16 @@
     ];
 
     const signature = JSON.stringify({ icon, menu });
-    if (signature === state.traySignature) return;
+    // Check the in-flight update before the signature: a fast pause then resume
+    // can produce the signature that was last applied, and returning there
+    // would drop the resume while the pause update is still on its way.
     if (state.trayBusy) {
       // Keep the latest state-change request (pause, alert icon, etc.) even if
       // a previous native update is still in flight.
       state.trayPending = true;
       return;
     }
+    if (signature === state.traySignature) return;
 
     // The counts are the only part of the menu that changes on every snapshot.
     // Keep the rest (icon, pause, autostart, pinned state, scanner error) on an
@@ -960,11 +963,13 @@
     try {
       await Neutralino.os.setTray({ icon, menuItems: menu });
       state.traySignature = signature;
+      // Record the shape only after the tray accepted it; a failed call must
+      // not suppress the retry for the next TRAY_STATUS_REFRESH_MS.
+      state.trayShape = shape;
+      state.trayUpdatedAt = now;
     } catch (error) {
       Neutralino.debug.log('setTray failed: ' + ((error && error.message) || error), 'WARNING');
     } finally {
-      state.trayShape = shape;
-      state.trayUpdatedAt = now;
       state.trayBusy = false;
       if (state.trayPending) {
         state.trayPending = false;
@@ -1120,6 +1125,7 @@
     $('pauseBtn').textContent = 'Pause';
     $('pauseBtn').classList.remove('is-paused');
     Scanner.start(state.interval);
+    updateTray();
   }
 
   function flashStatus(text) {
