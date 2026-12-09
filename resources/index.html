@@ -191,7 +191,7 @@
                   <li><strong>Ports</strong> — every listening TCP socket and bound UDP endpoint. Click a row to narrow the list to its process, or click the star to pin it.</li>
                   <li><strong>Processes</strong> — grouped by executable name. Click a group to expand its PIDs, a row to show that process's ports, or the actions column to suspend, resume or kill it.</li>
                   <li><strong>Activity</strong> — ports that appeared or disappeared while Doremon was running. It lives in memory, so it starts empty after a restart.</li>
-                  <li><strong>Alerts</strong> — group-size and pinned-port notifications, newest first. A group alert is one row per process name and updates as the count changes. Click a group alert to see its count over time; the graph starts again after a restart. Unread alerts raise the count on the tab and turn the tray icon red.</li>
+                  <li><strong>Alerts</strong> — group-size and pinned-port notifications, newest first. A group alert is one row per process name and updates as the count changes. Click it to see the count over time; hover a point for its count and time. The row also shows the group's memory range and executable source, or how many paths when they differ. The graph starts again after a restart. Unread alerts raise the count on the tab and turn the tray icon red.</li>
                   <li><strong>Paused</strong> — the tray icon shows a pause badge in its top-right corner while monitoring is paused. An unread alert adds a red dot at the bottom-right.</li>
                 </ul>
                 <p>The filter box narrows the open table by name, PID, port, address or state. The status bar shows the age of the last scan and whether it came from the native or fallback pass.</p>
@@ -220,10 +220,14 @@
                   <dd>Marks a protocol and port, so Doremon notifies you when it starts or stops listening. Pinned ports that are down stay visible with the <em>Pinned</em> filter.</dd>
                   <dt>Group</dt>
                   <dd>Processes that share an executable name. The summary row totals their CPU, memory, ports and connections.</dd>
+                  <dt>Source</dt>
+                  <dd>The executable path behind a group. When its instances run from several paths, the row says how many and their shared folder.</dd>
                   <dt>CPU %</dt>
                   <dd>The change in a process's cumulative CPU time between scans, normalized by core count. The <em>CPU (total)</em> stat sums every process, so it can pass 100% on a multi-core machine.</dd>
                   <dt>Memory</dt>
                   <dd>A process's working set. The <em>Memory</em> stat is the sum across all processes.</dd>
+                  <dt>Memory range</dt>
+                  <dd>The lowest and highest total memory a group used since its alert row opened.</dd>
                   <dt>Unknown</dt>
                   <dd>A group with no publisher, file description or built-in explanation. Treat it as a prompt to check the executable's path.</dd>
                   <dt>Native / fallback</dt>

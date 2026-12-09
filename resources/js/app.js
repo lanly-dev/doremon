@@ -1184,7 +1184,7 @@
       ? alert.sourceCount
       : paths.length;
     let source = 'source unknown';
-    if (total === 1) source = 'source ' + paths[0];
+    if (total === 1 && paths.length === 1) source = 'source ' + paths[0];
     else if (total > 1) source = 'source ' + total + ' paths' + (common ? ' in ' + common : '');
     const extra = total > paths.length ? '\n… and ' + (total - paths.length) + ' more' : '';
     const title = paths.length

@@ -28,14 +28,20 @@ pinned ports and alerts. The app and tray icons are the same mark in miniature.
   built-in descriptions. The `Unknown` toggle narrows the table to groups with
   no publisher, file description or built-in explanation.
 - **Group alerts** — when one process name grows past a configurable number of
-  instances (50 by default), Doremon raises a desktop notification once, paints
-  that group's count badge in the alert color and says so in the status bar. It
-  stays quiet until the group drops back under the limit, including after a
-  restart, then re-arms. The limit is the `Alert over` field in the Processes
-  toolbar; `0` turns the check off.
-- **Alert center** — group and pinned-port alerts are kept newest-first in the
-  Alerts tab and survive a restart. Unread ones show a red count on the tab and
-  turn the tray icon red; they are marked read only when the Alerts tab is
+  instances (50 by default), Doremon adds one row per name to the Alerts tab
+  and paints that group's count badge in the alert color. The row follows the
+  count instead of adding a row at every crossing; another notification comes
+  only when the count moves more than 5 instances from the last toast. A drop
+  back under the limit marks the row resolved, and the next rise reopens it.
+  The row shows the group's total memory range (lowest and highest since it
+  opened) and its executable source, or how many paths when the instances come
+  from several folders. Click it for a small count graph, and hover a point for
+  its count and time. The graph covers this session, so it starts again after a
+  restart. The limit is the `Alert over` field in the Processes toolbar; `0`
+  turns the check off.
+- **Alert center** — group and pinned-port alerts are kept in the Alerts tab,
+  newest first by when each row opened, and survive a restart. Unread ones show
+  a red count on the tab and turn the tray icon red; they are marked read only when the Alerts tab is
   actually on screen, so alerts raised while the window sits in the tray stay
   unread until it is shown. `Clear` empties the history.
 - **Ports** — every listening TCP socket and bound UDP endpoint with the process
@@ -222,8 +228,9 @@ activating once the protocol is gone.
 | Click a column header | Sort by that column (click again to reverse) |
 | Type in the filter box | Filter the current table by name, PID, port, address or state |
 | Click a group header | Expand or collapse every process with that name |
-| `Alert over` in Processes | Notify when one process name has more instances than that |
+| `Alert over` in Processes | Set the instance limit for a group alert; `0` turns it off |
 | Alerts tab | Read stored alerts; opening it in a visible window marks them read and clears the tray dot |
+| Click a group alert | Show or hide its count graph; hover a point for its count and time |
 | Click a process row | Show only that process's ports |
 | Click a port row | Filter to the owning PID (click again to clear) |
 | `☆` / `★` in the Ports table | Pin or unpin a port for open/close alerts |
@@ -238,7 +245,8 @@ activating once the protocol is gone.
 | Tray → Quit | Stop the scanner and exit |
 
 Refresh interval, tab, the "All sockets" toggle, the group alert limit, the
-`Unknown` filter, the pinned ports and the alert history are persisted through
+`Unknown` filter, the pinned ports and the alert history — including each group
+row's count, peak, memory range and source paths — are persisted through
 `Neutralino.storage`.
 
 ## How monitoring works
@@ -369,7 +377,9 @@ Native API access is limited in `neutralino.config.json` to
 - A pin matches protocol + port and alerts on net state changes, so a service
   restarting under a new PID stays quiet while a real stop or start alerts. Pins
   and the alert history are stored.
-- The event log lives in memory, so it starts empty on every launch.
+- The event log lives in memory, so it starts empty on every launch. The count
+  graph on a group alert is also kept in memory and starts again after a
+  restart; the row's peak, memory range and source paths are stored.
 - Linux tray icons depend on an app-indicator library being present.
 - The POSIX scanners are syntactically checked and follow documented `ps`,
   `lsof` and `ss` output formats, but have not been run on macOS/Linux.
