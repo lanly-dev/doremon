@@ -14,6 +14,20 @@
   const EVENT_LIMIT = 500;
   const EVENT_RENDER_LIMIT = 300;
   const ALERT_LIMIT = 100;
+  // A group row follows its count on every snapshot. Coalesce those saves so
+  // the file is written at most this often; events and user actions still save
+  // at once, and quit, hide and unload flush what is pending.
+  const PREFS_SAVE_DELAY_MS = 10000;
+  // A group alert toasts once; a later bounce of up to this many instances off
+  // that count stays silent, and only a bigger change earns another toast.
+  const GROUP_TOAST_STEP = 5;
+  // Points kept for the count graph on an expanded group alert.
+  const GROUP_SAMPLE_LIMIT = 120;
+  // A steady count still gets a point this often, so the graph keeps moving
+  // while the level holds.
+  const GROUP_SAMPLE_HEARTBEAT_MS = 60000;
+  // Distinct executable paths kept per group for the alert source line.
+  const GROUP_SOURCE_LIMIT = 12;
   // The tray status line includes live counts, which change almost every
   // snapshot. Rebuilding the native menu that often is wasteful and can pile
   // up native tray work, so refresh the counts at most this often; state changes
@@ -102,6 +116,8 @@
     // and the red tray icon; opening the Alerts tab in a visible window marks
     // them all read.
     alerts: [],
+    // Group key of the alert whose count graph is open; one at a time.
+    openAlert: null,
     unreadAlerts: 0,
     // The native window's visibility. WebView2 reports the page as visible even
     // while the window sits in the tray, so alert read state uses this instead.
@@ -118,10 +134,9 @@
     suspended: new Set(),
     // Process-name groups the user expanded; every group starts collapsed.
     expandedGroups: new Set(),
-    // A name with more than this many instances raises an alert once, then
-    // stays quiet until it drops back under the limit. 0 turns the check off.
+    // A name with more than this many instances gets one alert row that follows
+    // the count. 0 turns the check off.
     groupLimit: 50,
-    alertedGroups: new Set(),
     // Windows Run-key registration (tray toggle). Read back from the registry
     // at start-up, so an entry removed by hand also unticks the menu item.
     autostart: false,
@@ -551,12 +566,47 @@
       group.description = described.description || '';
       group.company = described.company || '';
       group.path = described.path || '';
+      // One name can run from several folders (versions, per-user copies), so
+      // keep each distinct executable path for the alert row.
+      const sources = [];
+      const seenSources = new Set();
+      for (const proc of members) {
+        if (!proc.path) continue;
+        const pathKey = proc.path.toLowerCase();
+        if (seenSources.has(pathKey)) continue;
+        seenSources.add(pathKey);
+        if (sources.length < GROUP_SOURCE_LIMIT) sources.push(proc.path);
+      }
+      group.sources = sources;
+      group.sourceCount = seenSources.size;
       groups.push(group);
     }
     return sortRows(groups, sort, 'cpuPct');
   }
 
   const groupKey = (name) => String(name || 'unknown').toLowerCase();
+
+  // One location for a group: the full path when every member has the same
+  // one, the deepest shared folder when they differ, otherwise nothing useful.
+  function commonSource(paths) {
+    if (!paths.length) return '';
+    if (paths.length === 1) return paths[0];
+    const folders = paths.map((path) => {
+      const cut = path.lastIndexOf('\\');
+      return cut > 0 ? path.slice(0, cut) : path;
+    });
+    const split = folders.map((folder) => folder.split('\\'));
+    const first = split[0];
+    let length = first.length;
+    for (const parts of split) {
+      let i = 0;
+      while (i < length && i < parts.length && parts[i].toLowerCase() === first[i].toLowerCase()) i += 1;
+      length = i;
+    }
+    // The drive alone is not a useful location.
+    if (length < 2) return '';
+    return first.slice(0, length).join('\\');
+  }
 
   function groupHint(name) {
     return GROUP_HINTS[String(name || '').toLowerCase().replace(/\.exe$/, '')] || '';
@@ -585,40 +635,174 @@
     return { label, title: details.join('\n') };
   }
 
-  // One notification per group each time it crosses the limit; falling back to
-  // the allowed count re-arms it. The armed set is persisted so a restart does
-  // not repeat an alert for a group that is still over the limit. A limit of 0
-  // turns the check off.
+  // Group alerts are one row per process name. The row follows the count while
+  // the group stays over the limit, so a count that drifts around the limit no
+  // longer stacks near-identical rows. Dropping back under the limit resolves
+  // the row, and the next rise reopens it. A limit of 0 turns the check off.
+  function groupLimitBody(count, limit, peak, base, present) {
+    if (!present) return 'No instances now — under the limit of ' + limit + ' · peak ' + peak;
+    if (count <= limit) return count + ' instances — under the limit of ' + limit + ' · peak ' + peak;
+    const rise = count - base;
+    return (
+      count + ' instances — ' + (count - limit) + ' over the limit of ' + limit +
+      ' · peak ' + peak + (rise > 0 ? ' · up ' + rise + ' since the alert opened' : '')
+    );
+  }
+
+  function moveAlertToTop(alert) {
+    state.alerts = [alert, ...state.alerts.filter((item) => item !== alert)];
+  }
+
+  function addGroupSample(row, count, t = row.ts) {
+    if (!Array.isArray(row.samples)) row.samples = [];
+    row.samples.push({ t, c: count });
+    if (row.samples.length > GROUP_SAMPLE_LIMIT) row.samples.shift();
+  }
+
+  // Same row, new count: toast only when the count moved far enough from the
+  // count of the last toast to be news, so a small bounce off the limit is
+  // silent while a real rise still reaches the user.
+  function maybeGroupToast(row, count) {
+    const base = Number.isFinite(row.toastedCount) ? row.toastedCount : count;
+    if (Math.abs(count - base) <= GROUP_TOAST_STEP) return;
+    row.toastedCount = count;
+    flashStatus(row.name + ': ' + count + ' instances (limit ' + state.groupLimit + ')');
+    Notifier.show(row.title, row.body);
+  }
+
+  function updateGroupAlert(group, present) {
+    const name = group.name;
+    const count = present ? group.count : 0;
+    const mem = present ? group.mem || 0 : 0;
+    const sources = present && Array.isArray(group.sources) ? group.sources : [];
+    const source = commonSource(sources);
+    const sourceCount = present && Number.isFinite(group.sourceCount) ? group.sourceCount : sources.length;
+    const limit = state.groupLimit;
+    const key = groupKey(name);
+    const row = state.alerts.find((alert) => alert.kind === 'group' && alert.group === key);
+    const over = present && count > limit;
+    if (!row) {
+      if (!over) return;
+      const now = Date.now();
+      const title = 'Many ' + name + ' processes';
+      const body = groupLimitBody(count, limit, count, count, true);
+      state.alerts.unshift({
+        ts: now,
+        kind: 'group',
+        title,
+        body,
+        read: alertsOnScreen(),
+        group: key,
+        name,
+        count,
+        peak: count,
+        base: count,
+        toastedCount: count,
+        samples: [{ t: now, c: count }],
+        memLow: mem,
+        memHigh: mem,
+        source,
+        sources: sources.slice(),
+        sourceCount,
+        over: true,
+      });
+      if (state.alerts.length > ALERT_LIMIT) state.alerts.length = ALERT_LIMIT;
+      flashStatus(name + ': ' + count + ' instances (limit ' + limit + ')');
+      Notifier.show(title, body);
+      commitAlertChange();
+      return;
+    }
+    const wasOver = row.over !== false;
+    // The peak covers the row's whole life, like the graph; base restarts with
+    // each rise and drives the "up N since the alert opened" text.
+    const peak = Math.max(row.peak || count, count);
+    if (wasOver && over) {
+      // Memory covers every snapshot while the row is over the limit and
+      // freezes when it resolves, so the range is not from after the alert.
+      row.memLow = Number.isFinite(row.memLow) ? Math.min(row.memLow, mem) : mem;
+      row.memHigh = Number.isFinite(row.memHigh) ? Math.max(row.memHigh, mem) : mem;
+      if (sources.length) {
+        row.sources = sources;
+        row.source = source;
+        row.sourceCount = sourceCount;
+      }
+      // Same count, same row: no new entry. The graph still needs points, so a
+      // row loaded from disk starts with one, and a steady count gets one a
+      // minute. The row timestamp stays as it was; only the sample is added.
+      if (row.count === count && row.peak === peak) {
+        if (!Array.isArray(row.samples) || !row.samples.length) {
+          row.samples = [{ t: Date.now(), c: count }];
+          commitAlertChange({ deferSave: true });
+          return;
+        }
+        const lastSample = row.samples[row.samples.length - 1];
+        if (Date.now() - lastSample.t >= GROUP_SAMPLE_HEARTBEAT_MS) {
+          addGroupSample(row, count, Date.now());
+          commitAlertChange({ deferSave: true });
+        }
+        return;
+      }
+      row.count = count;
+      row.peak = peak;
+      row.body = groupLimitBody(count, limit, peak, row.base || count, true);
+      row.read = alertsOnScreen();
+      // The row keeps its place and start time while the count moves; only a
+      // new episode moves it, so it cannot slide out from under a click.
+      addGroupSample(row, count, Date.now());
+      maybeGroupToast(row, count);
+      commitAlertChange({ deferSave: true });
+      return;
+    }
+    if (wasOver && !over) {
+      row.count = present ? count : row.count;
+      row.peak = peak;
+      row.over = false;
+      row.body = groupLimitBody(row.count, limit, peak, row.base || row.count, present);
+      // Back under the limit is not news: no unread badge for it.
+      row.read = true;
+      addGroupSample(row, present ? row.count : 0, Date.now());
+      commitAlertChange({ deferSave: true });
+      return;
+    }
+    if (!wasOver && over) {
+      // A new rise reuses the resolved row instead of adding another one. Only
+      // this episode changes the row time and moves the row to the top; peak
+      // and memory keep covering the row's whole life, like the graph.
+      const now = Date.now();
+      row.count = count;
+      row.peak = peak;
+      row.base = count;
+      row.over = true;
+      row.ts = now;
+      row.memLow = Number.isFinite(row.memLow) ? Math.min(row.memLow, mem) : mem;
+      row.memHigh = Number.isFinite(row.memHigh) ? Math.max(row.memHigh, mem) : mem;
+      if (sources.length) {
+        row.sources = sources;
+        row.source = source;
+        row.sourceCount = sourceCount;
+      }
+      row.body = groupLimitBody(count, limit, peak, count, true);
+      row.read = alertsOnScreen();
+      addGroupSample(row, count, now);
+      moveAlertToTop(row);
+      maybeGroupToast(row, count);
+      commitAlertChange();
+    }
+  }
+
   function checkGroupLimits(groups, { pruneMissing = false } = {}) {
     if (!state.groupLimit) return;
-    // A group that vanished entirely is under the limit and has re-armed. Only
-    // a complete snapshot can say that, so the limit-change path, which may run
-    // before the first snapshot, does not prune.
-    if (pruneMissing && state.alertedGroups.size) {
-      const present = new Set(groups.map((group) => groupKey(group.name)));
-      let changed = false;
-      for (const key of state.alertedGroups) {
-        if (present.has(key)) continue;
-        state.alertedGroups.delete(key);
-        changed = true;
-      }
-      if (changed) savePrefs();
-    }
-    for (const group of groups) {
-      const key = groupKey(group.name);
-      if (group.count <= state.groupLimit) {
-        // Save the re-arm so the next launch can alert again.
-        if (state.alertedGroups.delete(key)) savePrefs();
-        continue;
-      }
-      if (state.alertedGroups.has(key)) continue;
-      state.alertedGroups.add(key);
-      const limit = state.groupLimit;
-      const title = 'Many ' + group.name + ' processes';
-      const body = group.count + ' instances are running — more than the ' + limit + ' allowed for one process name.';
-      flashStatus(group.name + ': ' + group.count + ' instances (limit ' + limit + ')');
-      Notifier.show(title, body);
-      recordAlert('group', title, body);
+    const present = new Set(groups.map((group) => groupKey(group.name)));
+    for (const group of groups) updateGroupAlert(group, true);
+    if (!pruneMissing) return;
+    // A group that vanished is under the limit. Only a complete snapshot can
+    // say that, so the limit-change path never prunes.
+    for (const alert of state.alerts.slice()) {
+      if (alert.kind !== 'group' || alert.over === false || present.has(alert.group)) continue;
+      updateGroupAlert(
+        { name: alert.name, count: 0, mem: 0, sources: alert.sources || [], sourceCount: alert.sourceCount || 0 },
+        false
+      );
     }
   }
 
@@ -727,9 +911,12 @@
   }
 
   // Every alert mutation feeds the same consumers; keep them in one place.
-  function commitAlertChange() {
+  // A count-only change passes deferSave, so a row that moves every snapshot
+  // does not write the preferences file every time.
+  function commitAlertChange({ deferSave = false } = {}) {
     recountUnread();
-    savePrefs();
+    if (deferSave) schedulePrefsSave();
+    else savePrefs();
     renderAlerts();
     renderStats();
     updateTray();
@@ -818,9 +1005,189 @@
 
   function hideWindow() {
     setWindowVisible(false);
+    flushPrefs();
     Neutralino.window.hide().catch((error) => {
       Neutralino.debug.log('Could not hide the window: ' + ((error && error.message) || error), 'WARNING');
     });
+  }
+
+  // A small line graph of the group's instance count. Samples live in memory
+  // for the session: the graph starts again after a restart, while the row's
+  // count, peak and times are saved with the alert.
+  const CHART_WIDTH = 300;
+  const CHART_HEIGHT = 44;
+  const CHART_PAD = 3;
+
+  // The y axis fits the samples, not the limit: a run of 90–100 instances uses
+  // the full height instead of a flat line near the top of a scale that also
+  // holds the limit. A flat run gets a half-unit margin so it sits in the
+  // middle. The limit line is drawn only when it falls inside this range.
+  function chartGeometry(samples) {
+    const counts = samples.map((sample) => sample.c);
+    const t0 = samples[0].t;
+    const t1 = samples[samples.length - 1].t;
+    const min = Math.min(...counts);
+    const max = Math.max(...counts);
+    let low = min;
+    let high = max;
+    if (high - low < 1) {
+      low -= 0.5;
+      high += 0.5;
+    }
+    return {
+      t0,
+      t1,
+      span: Math.max(1, t1 - t0),
+      low,
+      high,
+      range: Math.max(1, high - low),
+      min,
+      max,
+    };
+  }
+
+  function chartPoint(geometry, sample) {
+    return {
+      x: CHART_PAD + ((sample.t - geometry.t0) / geometry.span) * (CHART_WIDTH - CHART_PAD * 2),
+      y: CHART_HEIGHT - CHART_PAD - ((sample.c - geometry.low) / geometry.range) * (CHART_HEIGHT - CHART_PAD * 2),
+    };
+  }
+
+  function alertChartHtml(alert) {
+    const samples = Array.isArray(alert.samples) ? alert.samples : [];
+    if (!samples.length) return '<span class="alert-chart-empty">Collecting samples…</span>';
+    const geometry = chartGeometry(samples);
+    const last = samples[samples.length - 1];
+    const single = samples.length < 2;
+    const meta = single
+      ? fmtClock(last.t) + ' · ' + last.c + ' instances'
+      : fmtClock(geometry.t0) + '–' + fmtClock(geometry.t1) + ' · ' + geometry.min + '–' + geometry.max + ' instances';
+    let shape;
+    if (single) {
+      // One point has no trend yet, so draw its level as a flat line.
+      const flatY = chartPoint(geometry, last).y.toFixed(1);
+      shape =
+        '<line class="chart-line" x1="' + CHART_PAD + '" y1="' + flatY + '" x2="' + (CHART_WIDTH - CHART_PAD) + '" y2="' + flatY + '"></line>';
+    } else {
+      const points = samples
+        .map((sample) => {
+          const point = chartPoint(geometry, sample);
+          return point.x.toFixed(1) + ',' + point.y.toFixed(1);
+        })
+        .join(' ');
+      shape = '<polyline class="chart-line" points="' + points + '"></polyline>';
+    }
+    let limitLine = '';
+    if (state.groupLimit >= geometry.low && state.groupLimit <= geometry.high) {
+      const limitY = chartPoint(geometry, { t: geometry.t0, c: state.groupLimit }).y.toFixed(1);
+      limitLine =
+        '<line class="chart-limit" x1="0" y1="' + limitY + '" x2="' + CHART_WIDTH + '" y2="' + limitY + '"></line>';
+    }
+    return (
+      '<span class="alert-chart">' +
+      '<span class="chart-plot" data-chart-group="' + escapeHtml(alert.group) + '">' +
+      '<svg viewBox="0 0 ' + CHART_WIDTH + ' ' + CHART_HEIGHT + '" preserveAspectRatio="none" role="img" aria-label="' +
+      escapeHtml('Instance count over time: ' + meta) + '">' +
+      limitLine +
+      shape +
+      '</svg>' +
+      '<span class="chart-dot hidden" aria-hidden="true"></span>' +
+      '<span class="chart-tip hidden" aria-hidden="true"></span>' +
+      '</span>' +
+      '<span class="alert-chart-meta">' + escapeHtml(meta) + '</span>' +
+      '</span>'
+    );
+  }
+
+  // Kept so a redraw of the alert list does not drop the hover label; the
+  // counts change every few seconds and rebuild the row's markup.
+  let chartHover = null;
+
+  // Hovering the line shows the nearest sample: count, time and where it sits on
+  // the line. The SVG is stretched to its box, so view-box coordinates become
+  // percentages of that box.
+  function showChartPoint(plot, clientX) {
+    const row = state.alerts.find((alert) => alert.kind === 'group' && alert.group === plot.dataset.chartGroup);
+    const samples = row && Array.isArray(row.samples) ? row.samples : [];
+    if (samples.length < 2) return;
+    const box = plot.getBoundingClientRect();
+    if (!box.width) return;
+    const fraction = Math.min(1, Math.max(0, (clientX - box.left) / box.width));
+    const geometry = chartGeometry(samples);
+    const target = geometry.t0 + fraction * (geometry.t1 - geometry.t0);
+    let nearest = samples[0];
+    for (const sample of samples) {
+      if (Math.abs(sample.t - target) < Math.abs(nearest.t - target)) nearest = sample;
+    }
+    const point = chartPoint(geometry, nearest);
+    const percentX = (point.x / CHART_WIDTH) * 100;
+    const dot = plot.querySelector('.chart-dot');
+    const tip = plot.querySelector('.chart-tip');
+    const percentY = (point.y / CHART_HEIGHT) * 100;
+    dot.style.left = percentX + '%';
+    dot.style.top = percentY + '%';
+    dot.classList.remove('hidden');
+    tip.textContent = nearest.c + ' instances · ' + fmtClock(nearest.t);
+    tip.classList.remove('hidden');
+    // Clamp in pixels so a wide label cannot reach into the time column on the
+    // left or clip at the list's right edge.
+    const half = tip.offsetWidth / 2;
+    const center = (point.x / CHART_WIDTH) * box.width;
+    const minX = Math.min(half + 2, box.width / 2);
+    const maxX = Math.max(box.width - half - 2, box.width / 2);
+    tip.style.left = Math.min(maxX, Math.max(minX, center)) + 'px';
+    // Put the label on the other side of the point so it does not cover it.
+    if (percentY < 50) {
+      tip.style.top = 'auto';
+      tip.style.bottom = '0';
+    } else {
+      tip.style.top = '0';
+      tip.style.bottom = 'auto';
+    }
+    chartHover = { group: plot.dataset.chartGroup, clientX };
+  }
+
+  function hideChartPoints() {
+    chartHover = null;
+    $('alertsList')
+      .querySelectorAll('.chart-dot:not(.hidden), .chart-tip:not(.hidden)')
+      .forEach((node) => node.classList.add('hidden'));
+  }
+
+  function toggleAlertGroup(key) {
+    state.openAlert = state.openAlert === key ? null : key;
+    renderAlerts();
+  }
+
+  // Memory is the group's total across its processes. The source is the
+  // executable path of a member; protected processes expose none.
+  function alertFactsHtml(alert) {
+    const hasMem = Number.isFinite(alert.memHigh) && alert.memHigh > 0;
+    const mem = hasMem ? 'memory ' + fmtBytes(alert.memLow) + '–' + fmtBytes(alert.memHigh) : '';
+    const paths = Array.isArray(alert.sources) && alert.sources.length
+      ? alert.sources
+      : alert.source
+        ? [alert.source]
+        : [];
+    const common = commonSource(paths);
+    const total = Number.isFinite(alert.sourceCount) && alert.sourceCount > paths.length
+      ? alert.sourceCount
+      : paths.length;
+    let source = 'source unknown';
+    if (total === 1) source = 'source ' + paths[0];
+    else if (total > 1) source = 'source ' + total + ' paths' + (common ? ' in ' + common : '');
+    const extra = total > paths.length ? '\n… and ' + (total - paths.length) + ' more' : '';
+    const title = paths.length
+      ? paths.join('\n') + extra
+      : 'Executable path unavailable — protected process or access denied.';
+    return (
+      '<span class="alert-facts">' +
+      (mem ? '<span class="alert-mem">' + escapeHtml(mem) + '</span>' : '') +
+      '<span class="alert-source" title="' + escapeHtml(title) + '">' +
+      escapeHtml(source) +
+      '</span>' +
+      '</span>'
+    );
   }
 
   function renderAlerts() {
@@ -833,18 +1200,36 @@
       : 'Group and pinned-port alerts show up here.';
 
     list.innerHTML = alerts
-      .map(
-        (alert) =>
-          '<li class="alert-item">' +
+      .map((alert) => {
+        const group = alert.kind === 'group';
+        const open = group && state.openAlert === alert.group;
+        return (
+          '<li class="alert-item' + (group ? ' is-clickable' : '') + (open ? ' is-open' : '') + '"' +
+          (group
+            ? ' data-alert-group="' + escapeHtml(alert.group) + '" role="button" tabindex="0" aria-expanded="' +
+              (open ? 'true' : 'false') + '"'
+            : '') +
+          '>' +
           '<span class="ts">' + fmtClock(alert.ts) + '</span>' +
           '<span class="badge alert">' + escapeHtml(alert.kind === 'system' ? 'notice' : alert.kind) + '</span>' +
           '<span class="alert-text">' +
           '<span class="alert-title">' + escapeHtml(alert.title) + '</span>' +
           '<span class="alert-body" title="' + escapeHtml(alert.body) + '">' + escapeHtml(alert.body) + '</span>' +
+          (group ? alertFactsHtml(alert) : '') +
+          (open ? alertChartHtml(alert) : '') +
           '</span>' +
           '</li>'
-      )
+        );
+      })
       .join('');
+    // The list is rebuilt on every count change; put the hover back so the
+    // label does not flicker away under a still pointer.
+    if (chartHover) {
+      const plot = Array.from(list.querySelectorAll('.chart-plot')).find(
+        (node) => node.dataset.chartGroup === chartHover.group
+      );
+      if (plot) showChartPoint(plot, chartHover.clientX);
+    }
   }
 
   function markSortedHeaders(panel) {
@@ -1186,6 +1571,8 @@
     } catch (error) {
       /* ignore */
     }
+    // A deferred alert save may still be pending; write it before leaving.
+    flushPrefs();
     // The last pin or tab change is saved asynchronously; let it land first.
     await prefsWrite.catch(() => {});
     await Instance.release();
@@ -1285,6 +1672,7 @@
   let prefsWrite = Promise.resolve();
   let prefsWriteFailed = false;
   let prefsReadFailed = false;
+  let prefsSaveTimer = null;
 
   async function loadPrefs() {
     let raw;
@@ -1315,9 +1703,6 @@
       if (Array.isArray(prefs.expandedGroups)) {
         state.expandedGroups = new Set(prefs.expandedGroups.filter((name) => typeof name === 'string'));
       }
-      if (Array.isArray(prefs.alertedGroups)) {
-        state.alertedGroups = new Set(prefs.alertedGroups.filter((name) => typeof name === 'string'));
-      }
       // Builds before the native socket pass labelled UDP pins `tudp`, a name the
       // scanner no longer reports. Rewrite those pins to `udp` or they would read
       // as down and alert on the first snapshot.
@@ -1335,16 +1720,55 @@
         }
       }
       if (Array.isArray(prefs.alerts)) {
-        state.alerts = prefs.alerts
+        const loaded = prefs.alerts
           .filter((alert) => alert && Number.isFinite(alert.ts) && typeof alert.title === 'string' && typeof alert.body === 'string')
           .slice(0, ALERT_LIMIT)
-          .map((alert) => ({
-            ts: alert.ts,
-            kind: alert.kind === 'port' ? 'port' : alert.kind === 'system' ? 'system' : 'group',
-            title: alert.title.slice(0, 200),
-            body: alert.body.slice(0, 500),
-            read: Boolean(alert.read),
-          }));
+          .map((alert) => {
+            const title = alert.title.slice(0, 200);
+            const kind = alert.kind === 'port' ? 'port' : alert.kind === 'system' ? 'system' : 'group';
+            const item = {
+              ts: alert.ts,
+              kind,
+              title,
+              body: alert.body.slice(0, 500),
+              read: Boolean(alert.read),
+            };
+            if (kind === 'group') {
+              const name = typeof alert.name === 'string' && alert.name
+                ? alert.name
+                : title.replace(/^Many /, '').replace(/ processes$/, '');
+              item.group = typeof alert.group === 'string' && alert.group ? alert.group : groupKey(name);
+              item.name = name;
+              item.count = Number.isFinite(alert.count) ? alert.count : null;
+              item.peak = Number.isFinite(alert.peak) ? alert.peak : item.count;
+              item.base = Number.isFinite(alert.base) ? alert.base : item.count;
+              item.toastedCount = Number.isFinite(alert.toastedCount) ? alert.toastedCount : item.count;
+              item.over = typeof alert.over === 'boolean' ? alert.over : true;
+              item.memLow = Number.isFinite(alert.memLow) ? alert.memLow : null;
+              item.memHigh = Number.isFinite(alert.memHigh) ? alert.memHigh : null;
+              item.source = typeof alert.source === 'string' ? alert.source : '';
+              item.sources = Array.isArray(alert.sources)
+                ? alert.sources.filter((path) => typeof path === 'string' && path).slice(0, GROUP_SOURCE_LIMIT)
+                : [];
+              item.sourceCount = Number.isFinite(alert.sourceCount)
+                ? Math.max(alert.sourceCount, item.sources.length)
+                : item.sources.length;
+              // The graph is a session record; it starts with one point at the
+              // saved count. A row saved without a count gets no point, so the
+              // chart cannot draw NaN.
+              item.samples = Number.isFinite(item.count) ? [{ t: Date.now(), c: item.count }] : [];
+            }
+            return item;
+          });
+        // Older builds added a row for every crossing, so one name could fill
+        // the list. Keep the newest row per group and drop the rest.
+        const seenGroups = new Set();
+        state.alerts = loaded.filter((alert) => {
+          if (alert.kind !== 'group') return true;
+          if (seenGroups.has(alert.group)) return false;
+          seenGroups.add(alert.group);
+          return true;
+        });
         recountUnread();
       }
       // Persist the rewrite once the whole file has loaded, so the save carries
@@ -1367,19 +1791,54 @@
       unknownOnly: state.unknownOnly,
       expandedGroups: Array.from(state.expandedGroups),
       groupLimit: state.groupLimit,
-      alertedGroups: Array.from(state.alertedGroups),
-      alerts: state.alerts.slice(0, ALERT_LIMIT).map((alert) => ({
-        ts: alert.ts,
-        kind: alert.kind,
-        title: alert.title,
-        body: alert.body,
-        read: alert.read,
-      })),
+      alerts: state.alerts.slice(0, ALERT_LIMIT).map((alert) => {
+        const item = {
+          ts: alert.ts,
+          kind: alert.kind,
+          title: alert.title,
+          body: alert.body,
+          read: alert.read,
+        };
+        if (alert.kind === 'group') {
+          item.group = alert.group;
+          item.name = alert.name;
+          item.count = alert.count;
+          item.peak = alert.peak;
+          item.base = alert.base;
+          item.toastedCount = alert.toastedCount;
+          item.over = alert.over;
+          item.memLow = alert.memLow;
+          item.memHigh = alert.memHigh;
+          item.source = alert.source;
+          item.sources = Array.isArray(alert.sources) ? alert.sources.slice(0, GROUP_SOURCE_LIMIT) : [];
+          item.sourceCount = alert.sourceCount;
+        }
+        return item;
+      }),
       pinned: Array.from(state.pinned.values()).map((entry) => ({ proto: entry.proto, port: entry.port })),
     });
   }
 
+  // Coalesced save: the first deferred change starts one timer; later changes
+  // ride on it, so the file is written once per delay at most. Any immediate
+  // save clears it and writes the latest state.
+  function schedulePrefsSave() {
+    if (prefsSaveTimer) return;
+    prefsSaveTimer = setTimeout(() => {
+      prefsSaveTimer = null;
+      savePrefs();
+    }, PREFS_SAVE_DELAY_MS);
+  }
+
+  function flushPrefs() {
+    if (prefsSaveTimer) savePrefs();
+  }
+
   function savePrefs() {
+    if (prefsSaveTimer) {
+      clearTimeout(prefsSaveTimer);
+      prefsSaveTimer = null;
+    }
     if (prefsReadFailed) return;
     const payload = prefsPayload();
     prefsWrite = prefsWrite
@@ -1618,6 +2077,7 @@
     document.addEventListener('keydown', (event) => {
       if (event.key === 'Escape' && !$('settingsBackdrop').classList.contains('hidden')) closeSettings();
     });
+    window.addEventListener('beforeunload', flushPrefs);
 
     $('retryBtn').addEventListener('click', () => {
       hideError();
@@ -1677,8 +2137,28 @@
 
     $('clearAlerts').addEventListener('click', () => {
       state.alerts = [];
+      state.openAlert = null;
       commitAlertChange();
     });
+
+    const alertRow = (event) => event.target.closest('[data-alert-group]');
+    $('alertsList').addEventListener('click', (event) => {
+      const item = alertRow(event);
+      if (item) toggleAlertGroup(item.dataset.alertGroup);
+    });
+    $('alertsList').addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      const item = alertRow(event);
+      if (!item) return;
+      event.preventDefault();
+      toggleAlertGroup(item.dataset.alertGroup);
+    });
+    $('alertsList').addEventListener('mousemove', (event) => {
+      const plot = event.target.closest('.chart-plot');
+      if (plot) showChartPoint(plot, event.clientX);
+      else hideChartPoints();
+    });
+    $('alertsList').addEventListener('mouseleave', hideChartPoints);
 
     document.querySelectorAll('.tab').forEach((button) => {
       button.addEventListener('click', () => setActiveTab(button.dataset.tab));
