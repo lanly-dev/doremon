@@ -49,8 +49,10 @@ pinned ports and alerts. The app and tray icons are the same mark in miniature.
 - **Tray menu** — status line (including how many pinned ports are down), open
   window, pause/resume monitoring, start with Windows, quit. The count portion
   refreshes every 30 seconds so the native menu is not rebuilt on every
-  snapshot; state changes still update immediately. Closing the window hides it
-  to the tray instead of quitting.
+  snapshot; state changes still update immediately. While monitoring is paused,
+  the icon shows a pause badge in its top-right corner; an unread alert adds its
+  red dot at the bottom-right. Closing the window hides it to the tray instead of
+  quitting.
 - **Single instance** — on Windows, starting Doremon while it is already
   running brings the existing window back, says so in a short prompt and exits,
   so two monitors never compete for the scanner, the tray icon or the pins. A

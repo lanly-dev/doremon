@@ -901,7 +901,16 @@
   }
 
   async function updateTray() {
-    const icon = state.unreadAlerts > 0 ? '/resources/icons/trayIconAlert.png' : '/resources/icons/trayIcon.png';
+    // Pause and unread alerts each have an icon; the combined icon keeps both
+    // marks visible when the two states overlap.
+    let icon = '/resources/icons/trayIcon.png';
+    if (state.paused) {
+      icon = state.unreadAlerts > 0
+        ? '/resources/icons/trayIconPausedAlert.png'
+        : '/resources/icons/trayIconPaused.png';
+    } else if (state.unreadAlerts > 0) {
+      icon = '/resources/icons/trayIconAlert.png';
+    }
     const pinnedDown = pinnedDownCount();
     const menu = [
       {
