@@ -1,0 +1,196 @@
+# How Doremon works
+
+This page keeps the technical detail that does not belong in the README: how
+the scanners run, what they emit, how a launch stays single, and what the build
+and storage do at the edges.
+
+## One long-lived scanner
+
+Neutralino has no process or port enumeration API, so Doremon spawns **one**
+helper process that streams snapshots, instead of running a tool on every
+refresh (a PowerShell start-up alone costs about one second):
+
+```
+resources/native/scanner.ps1   # Windows: native process + socket passes, cmdlet fallbacks
+resources/native/scanner.sh    # macOS/Linux: ps + lsof (ss fallback)
+```
+
+At launch the script is fetched from the app's resource server, written to the
+temp directory (resources may live inside a bundle rather than on disk) and
+started through `Neutralino.os.spawnProcess`. Its stdout is read incrementally
+via the `spawnedProcess` event. If the helper dies, the app restarts it with
+backoff and shows the error in the UI.
+
+## Windows enumeration
+
+The Windows scanner enumerates with two C# classes it compiles once at start-up
+through `Add-Type`, instead of running cmdlets on every snapshot:
+
+- **Processes** — `Process.GetProcesses()` gives every PID, name, working set
+  and thread count. CPU time and image path come from `OpenProcess` with
+  `PROCESS_QUERY_LIMITED_INFORMATION`, then `GetProcessTimes` and
+  `QueryFullProcessImageName`; a process that denies even that access reports no
+  path and zero CPU instead of failing the snapshot. Window titles come from one
+  `EnumWindows` pass — the first visible, unowned top-level window per PID — and
+  each executable's version resource is read once per scanner run and cached by
+  path.
+- **Sockets** — `GetExtendedTcpTable` and `GetExtendedUdpTable` from
+  `iphlpapi.dll` return every socket with its owning PID, one call per table and
+  address family, IPv4 and IPv6. The `NetTCPIP` cmdlets behind
+  `Get-NetTCPConnection` spend roughly 500 ms of wall time and 65 ms of CPU per
+  snapshot inside CIM; the extended tables answer the same question in a few
+  milliseconds. A table that grows between its sizing call and the read is
+  retried, and a table that still cannot be read in full fails the pass instead
+  of returning a short list, because a missing socket would read as a closed
+  port.
+
+Both passes have a cmdlet fallback: for a host where the type cannot be
+compiled, and for a cycle whose pass fails.
+
+- `Emit-PsProcesses` walks `Get-Process`, paying a handle open and a window
+  enumeration per row.
+- `Emit-CimSockets` walks `Get-NetTCPConnection` and `Get-NetUDPEndpoint`.
+
+Fallback rows use the same stream protocol, so nothing downstream needs a
+special case; only the slower cycle hints that one ran.
+
+A port's identity is `proto|port|pid`, and multiple bind addresses for the same
+socket (for example `127.0.0.1` and `0.0.0.0`) are merged into one row. A
+process restart therefore shows up as one close event and one open event.
+
+## Scanner stream protocol
+
+The helper emits tab-separated lines, one snapshot at a time:
+
+```
+BEGIN <tsMs> <cores>
+P <pid> <name> <cpuSeconds> <memBytes> <threads> <windowTitle> [<description> <company> <path>]
+L <proto> <address> <port> <state> <pid>
+M <processSource> <socketSource>
+END <tsMs>
+```
+
+`state` is `Listen`, `Bound` (UDP) or a TCP state such as `Established`.
+`cpuSeconds` is cumulative CPU time, which the UI converts to a percentage.
+The Windows scanner appends the executable's file description, company name and
+path; the POSIX scanner leaves those fields empty, and the UI falls back to its
+name-based descriptions.
+
+`M` names the passes behind the snapshot: `native` or `fallback` per pass on
+Windows, `ps` plus the socket tool on POSIX. The status bar pairs it with the
+age of the last snapshot and marks that amber once two intervals pass without a
+new one, or red when no snapshot has arrived.
+
+The scanner can run on its own to see what the app sees:
+
+```bash
+# Windows
+powershell -NoProfile -ExecutionPolicy Bypass -File resources/native/scanner.ps1 -Interval 2000
+
+# macOS / Linux
+sh resources/native/scanner.sh 2000
+```
+
+## Hidden window and the bridge watchdog
+
+Closing the window hides it, but the page keeps running. It probes the native
+bridge every 30 seconds and reloads itself when the probe times out, because
+Neutralino's webview client does not reconnect after its socket drops.
+
+Windows can freeze a hidden WebView2 page after sleep. That stops those timers
+and leaves the tray menu dead until the window is shown. The `webviewArgs`
+setting under `modes.window` in `neutralino.config.json` therefore starts
+WebView2 with `--disable-background-timer-throttling`,
+`--disable-renderer-backgrounding` and
+`--disable-features=IntensiveWakeUpThrottling`. Keep these flags: without them
+the watchdog cannot run while the window is hidden, and a wake from sleep can
+leave the tray unresponsive.
+
+## Single instance
+
+Two copies would fight over the scanner's per-app lock, the tray icon and the
+saved pins, so every launch first checks whether Doremon is already running.
+
+- The running copy records its pid in `.storage/instance` beside its
+  preferences. A launch that finds no file, or its own pid (which is what a
+  watchdog reload of the page looks like), claims the file and continues.
+- A different pid is trusted only after `native/instance.ps1` confirms that
+  process still exists and runs the same executable. A dead pid, or one Windows
+  recycled for another program, is simply claimed by the new launch. The probe
+  compares image paths and falls back to the image name when an elevated copy
+  hides its path.
+- A real duplicate hides its own window, calls `notify.ps1 -Raise` once to show
+  and focus the running window — the same Win32 path a notification click uses —
+  then shows the short `Doremon is already running.` prompt and exits. It never
+  starts the scanner, a tray icon or notification setup.
+- A launch carrying `--autostart`, which is what the Run key writes, exits
+  silently instead. A manual start is never silenced, even when it also carries
+  `--window-hidden`.
+- Quit deletes the pid file when it still belongs to that process, so the next
+  launch is immediate. A crash leaves the file behind and costs the next launch
+  one probe.
+
+If the probe itself fails, the launch continues and the failure is shown in the
+status bar and recorded in Alerts, since a second copy may now be running. The
+check is not an OS-level lock, so two launches within the same instant can both
+claim the slot; and it is Windows-only.
+
+## Notification registration
+
+Windows only shows a clickable toast for an app that has an identity, so the
+first notification Doremon raises registers three things for the current user:
+the `doremon:` URL protocol, whose command carries the PID of the window to
+raise; an `app.doremon` AppUserModelID entry with the display name and icon; and
+a `Doremon.lnk` shortcut in the Start-menu Programs folder carrying that ID plus
+a toast activator CLSID. Clicking the toast opens the protocol, which shows and
+focuses the Doremon window that is already running, so no second copy starts.
+
+If the setup fails, the status bar says `Clickable notification setup failed`
+for the rest of the session and Doremon records a notice alert, so the Alerts
+tab badge and the red tray icon carry it even while the window is hidden.
+Clicking a notification may not bring the app back; restarting Doremon tries
+the setup again. If the next session fails too, the stored notice is reused
+with a fresh timestamp; it stays unread unless the Alerts tab is on screen.
+
+The registration lives outside the app's own directory and is created
+automatically, so it has a teardown:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File resources\native\notify.ps1 -Cleanup
+```
+
+`-Cleanup` removes the protocol key, the AppUserModelID key (and the container,
+when -Setup created it and nothing else has registered there), the shortcut and
+the helper copy in `%LOCALAPPDATA%\Doremon\native\`, with that folder and
+`Doremon` above it once they are empty. It prints `OK` whether or not the pieces
+were still present, so running it twice is harmless. Registration and teardown
+are both per user. A packaged build runs its own copy of the helper from that
+folder, so tear an installed app down by running the same switch against that
+file: it removes the copy it is running from too. Quit Doremon first: a running
+app rewrites that copy on its next notification, so cleaning up a running app
+can leave the file behind. Toasts already in the Notification Center stop
+activating once the protocol is gone.
+
+## Preferences storage
+
+Preferences and alert history live in a `.storage` folder beside the executable,
+so a copy in a new folder starts with the default settings. That folder must be
+writable. If the file cannot be opened or a save fails, Doremon says so in the
+status bar and logs a warning in `neutralinojs.log`. An existing file that cannot
+be opened is left untouched, and saving pauses for that session so defaults
+cannot replace it; restart Doremon after fixing the file. Unusable JSON only gets
+a log entry; the next save replaces it with the defaults.
+
+## Build
+
+`npm run build` fetches the Neutralino binaries with `neu update` when they are
+missing, runs `neu build --release --embed-resources`, then lists what actually
+landed in `dist/`. The resources are packed inside the executable, so the build
+produces a single file with no `resources.neu` to keep beside it: copy
+`dist/doremon/doremon-win_x64.exe` anywhere and run it. Quit any running Doremon
+first, because the build overwrites `dist/` while the app holds those files.
+Flags: `--clean` wipes `dist/` first, `--no-update` never touches `bin/`.
+
+`neu` copies every platform binary and also bundles all of them into a ZIP. The
+build deletes the other platforms and that ZIP, so on Windows `dist/` ends up
+with just `doremon-win_x64.exe`.
