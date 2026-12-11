@@ -1,7 +1,7 @@
 # 0006 A frame host row labels its Store app name
 
 - Date: 2026-12-11
-- Status: accepted
+- Status: superseded by 0007
 
 ## Context
 

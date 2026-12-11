@@ -35,8 +35,9 @@ through `Add-Type`, instead of running cmdlets on every snapshot:
   each executable's version resource is read once per scanner run and cached by
   path. The rule is the window owner, not the app package: a Store app's window
   can belong to `ApplicationFrameHost.exe`, so its Apps row carries that
-  program's name and icon. The row's small line then reads `<app name> · Store
-  app`, built in `app.js` from the window title and the `STORE_HOSTS` set.
+  program's name and icon. The row name then carries a `· Store app` label,
+  built in `app.js` from the `STORE_HOSTS` set; the small line keeps the window
+  title.
 - **Sockets** — `GetExtendedTcpTable` and `GetExtendedUdpTable` from
   `iphlpapi.dll` return every socket with its owning PID, one call per table and
   address family, IPv4 and IPv6. The `NetTCPIP` cmdlets behind

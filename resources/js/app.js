@@ -51,7 +51,7 @@
   // publisher/file details the scanner reads from the executable. Keys are
   // lower-case process names, without .exe.
   // Windows gives a Store app its window through ApplicationFrameHost.exe. The
-  // window title is that app's name, so the small line labels it as a Store app
+  // window title is that app's name, so the row name carries a Store app label
   // instead of leaving a bare title next to the host's name.
   const STORE_HOSTS = new Set(['applicationframehost']);
 
@@ -924,10 +924,10 @@
     const meta = groupMeta(group);
     // The window title is what makes this row an app, so it sits under the
     // name. The executable details stay in its tooltip. A frame host gets the
-    // Store app name plus the label, because its own name says nothing.
+    // label on its name, because its own name says nothing.
     const storeHost = STORE_HOSTS.has(String(group.name || '').toLowerCase());
-    let desc = group.title || meta.label;
-    if (storeHost) desc = group.title ? group.title + ' · Store app' : 'Store app';
+    const rowName = storeHost ? group.name + ' · Store app' : group.name;
+    const desc = group.title || meta.label;
     const descTitle = meta.title;
     return (
       '<tr class="app-row" data-app="' + escapeHtml(group.name) + '">' +
@@ -936,7 +936,7 @@
       (group.icon
         ? '<img class="app-icon" src="data:image/png;base64,' + group.icon + '" alt="" />'
         : '<span class="app-icon app-icon-empty" aria-hidden="true"></span>') +
-      '<span class="proc-name">' + escapeHtml(group.name) + '</span>' +
+      '<span class="proc-name">' + escapeHtml(rowName) + '</span>' +
       '</div>' +
       '<span class="group-desc" title="' + escapeHtml(descTitle) + '">' + escapeHtml(desc) + '</span>' +
       '</div></td>' +
