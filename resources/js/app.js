@@ -50,6 +50,11 @@
   // system processes, so those groups get a built-in description instead of the
   // publisher/file details the scanner reads from the executable. Keys are
   // lower-case process names, without .exe.
+  // Windows gives a Store app its window through ApplicationFrameHost.exe. The
+  // window title is that app's name, so the small line labels it as a Store app
+  // instead of leaving a bare title next to the host's name.
+  const STORE_HOSTS = new Set(['applicationframehost']);
+
   const GROUP_HINTS = {
     svchost: 'Windows service host — many instances are normal',
     services: 'Windows Service Control Manager',
@@ -918,8 +923,11 @@
     const hot = group.cpuPct >= 25 ? ' cpu-hot' : '';
     const meta = groupMeta(group);
     // The window title is what makes this row an app, so it sits under the
-    // name. The executable details stay in its tooltip.
-    const desc = group.title || meta.label;
+    // name. The executable details stay in its tooltip. A frame host gets the
+    // Store app name plus the label, because its own name says nothing.
+    const storeHost = STORE_HOSTS.has(String(group.name || '').toLowerCase());
+    let desc = group.title || meta.label;
+    if (storeHost) desc = group.title ? group.title + ' · Store app' : 'Store app';
     const descTitle = meta.title;
     return (
       '<tr class="app-row" data-app="' + escapeHtml(group.name) + '">' +

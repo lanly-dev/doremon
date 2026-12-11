@@ -162,6 +162,9 @@ resources/icons/           # app + tray icons
   verified signature; treat them as context and check the path.
 - An app is recognised by its window title, so a program with a hidden or
   untitled window appears only in Processes.
+- Some Store apps show as `ApplicationFrameHost.exe`, because that Windows
+  program owns their window, not the app. The small line then reads `<app name>
+  · Store app`; the row name and icon are the frame host's.
 
 ## Ideas for later
 
