@@ -530,6 +530,16 @@ select {
 #panel-processes .grid th:nth-child(9) { width: 14%; }
 #panel-processes .grid th:nth-child(10) { width: 16%; }
 
+#panel-apps .grid th:nth-child(1) { width: 52%; }
+#panel-apps .grid th:nth-child(2) { width: 10%; }
+#panel-apps .grid th:nth-child(3) { width: 10%; }
+#panel-apps .grid th:nth-child(4) { width: 14%; }
+#panel-apps .grid th:nth-child(5) { width: 10%; }
+
+#panel-apps .group-desc {
+  padding-left: 0;
+}
+
 #panel-processes .grid th.actions-col,
 #panel-processes .grid td.actions-col {
   text-align: right;

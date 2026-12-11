@@ -144,6 +144,7 @@
     sort: {
       ports: { key: 'port', dir: 1 },
       processes: { key: 'cpuPct', dir: -1 },
+      apps: { key: 'mem', dir: -1 },
     },
     traySignature: '',
     trayShape: '',
@@ -374,6 +375,7 @@
     renderStats();
     renderPorts();
     renderProcesses();
+    renderApps();
     renderActivity();
     renderAlerts();
     renderHealth();
@@ -875,6 +877,52 @@
     markSortedHeaders('processes');
   }
 
+  // An app is a process with a visible window: the programs the user is
+  // actually using. Background helpers stay in Processes.
+  function appRows() {
+    const windowed = processRows().filter((proc) => proc.title);
+    const groups = processGroups(windowed, state.sort.apps);
+    for (const group of groups) {
+      let title = '';
+      for (const proc of group.members) {
+        if (proc.title && proc.title.length > title.length) title = proc.title;
+      }
+      group.title = title;
+    }
+    return groups;
+  }
+
+  function appRowHtml(group) {
+    const hot = group.cpuPct >= 25 ? ' cpu-hot' : '';
+    const meta = groupMeta(group);
+    // The window title is what makes this row an app, so it sits under the
+    // name. The executable details stay in its tooltip.
+    const desc = group.title || meta.label;
+    const descTitle = meta.title;
+    return (
+      '<tr>' +
+      '<td><div class="proc-cell group-cell">' +
+      '<div class="group-head">' +
+      '<span class="proc-name">' + escapeHtml(group.name) + '</span>' +
+      '</div>' +
+      '<span class="group-desc" title="' + escapeHtml(descTitle) + '">' + escapeHtml(desc) + '</span>' +
+      '</div></td>' +
+      '<td class="num mono">' + group.count + '</td>' +
+      '<td class="num mono' + hot + '">' + fmtPct(group.cpuPct) + '</td>' +
+      '<td class="num mono">' + fmtBytes(group.mem) + '</td>' +
+      '<td class="num mono">' + (group.portCount ? group.portCount : '·') + '</td>' +
+      '</tr>'
+    );
+  }
+
+  function renderApps() {
+    const apps = appRows();
+    $('tabCountApps').textContent = String(apps.length);
+    $('appsEmpty').classList.toggle('hidden', apps.length > 0);
+    $('appsBody').innerHTML = apps.map((app) => appRowHtml(app)).join('');
+    markSortedHeaders('apps');
+  }
+
   function renderActivity() {
     const list = $('eventsList');
     const events = state.events.slice(0, EVENT_RENDER_LIMIT);
@@ -1243,7 +1291,7 @@
   }
 
   function markSortedHeaders(panel) {
-    const table = $(panel === 'ports' ? 'panel-ports' : 'panel-processes');
+    const table = $('panel-' + panel);
     const sort = state.sort[panel];
     table.querySelectorAll('th.sortable').forEach((th) => {
       const active = th.dataset.sort === sort.key;
@@ -1707,7 +1755,7 @@
       if ([1000, 2000, 5000].includes(prefs.interval)) state.interval = prefs.interval;
       if (typeof prefs.showAllSockets === 'boolean') state.showAllSockets = prefs.showAllSockets;
       if (typeof prefs.hideUdp === 'boolean') state.hideUdp = prefs.hideUdp;
-      if (['ports', 'processes', 'activity', 'alerts'].includes(prefs.tab)) state.tab = prefs.tab;
+      if (['ports', 'processes', 'apps', 'activity', 'alerts'].includes(prefs.tab)) state.tab = prefs.tab;
       if (typeof prefs.pinOnly === 'boolean') state.pinOnly = prefs.pinOnly;
       if (typeof prefs.unknownOnly === 'boolean') state.unknownOnly = prefs.unknownOnly;
       if (Number.isFinite(prefs.groupLimit)) state.groupLimit = Math.max(0, Math.min(9999, Math.round(prefs.groupLimit)));
@@ -2177,7 +2225,7 @@
 
     document.querySelectorAll('th.sortable').forEach((th) => {
       th.addEventListener('click', () => {
-        const panel = th.closest('.panel').id === 'panel-ports' ? 'ports' : 'processes';
+        const panel = th.closest('.panel').id.replace('panel-', '');
         const sort = state.sort[panel];
         if (sort.key === th.dataset.sort) sort.dir = -sort.dir;
         else {

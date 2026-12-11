@@ -16,6 +16,9 @@ the decisions behind them live in [`docs/`](docs/README.md).
   individual PIDs. Each group also shows the executable's publisher and file
   description, or a built-in description for protected Windows processes. The
   `Unknown` toggle shows only groups with no publisher or description.
+- **Apps** — one row per program with a visible window: its process count, CPU
+  and memory totals, listening ports and the window title. Programs with no
+  window stay in Processes.
 - **Group alerts** — when a process name passes a limit (50 by default), Doremon
   adds one row per name to the Alerts tab and paints that group's count badge.
   The row follows the count; a new notification comes only when the count moves
@@ -155,6 +158,8 @@ resources/icons/           # app + tray icons
 - The POSIX scanner is best-effort and not yet tested on macOS/Linux.
 - Publisher and description come from the executable's version resource, not a
   verified signature; treat them as context and check the path.
+- An app is recognised by its window title, so a program with a hidden or
+  untitled window appears only in Processes.
 
 ## Ideas for later
 

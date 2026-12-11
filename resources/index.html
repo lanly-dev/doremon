@@ -77,6 +77,9 @@
         <button class="tab" data-tab="processes">
           Processes <span class="count" id="tabCountProcs">0</span>
         </button>
+        <button class="tab" data-tab="apps">
+          Apps <span class="count" id="tabCountApps">0</span>
+        </button>
         <button class="tab" data-tab="activity">
           Activity <span class="count" id="tabCountEvents">0</span>
         </button>
@@ -151,6 +154,24 @@
           </div>
         </section>
 
+        <section class="panel" id="panel-apps">
+          <div class="table-wrap">
+            <table class="grid">
+              <thead>
+                <tr>
+                  <th class="sortable" data-sort="name">App</th>
+                  <th class="sortable num" data-sort="count">Procs</th>
+                  <th class="sortable num" data-sort="cpuPct">CPU %</th>
+                  <th class="sortable num" data-sort="mem">Memory</th>
+                  <th class="sortable num" data-sort="portCount">Ports</th>
+                </tr>
+              </thead>
+              <tbody id="appsBody"></tbody>
+            </table>
+            <p class="empty hidden" id="appsEmpty">No apps with a window. A program shows up here when it opens one.</p>
+          </div>
+        </section>
+
         <section class="panel" id="panel-activity">
           <div class="activity-head">
             <span id="activitySummary">Ports that open and close while Doremon is running show up here.</span>
@@ -190,6 +211,7 @@
                 <ul>
                   <li><strong>Ports</strong> — every listening TCP socket and bound UDP endpoint. Click a row to narrow the list to its process, or click the star to pin it.</li>
                   <li><strong>Processes</strong> — grouped by executable name. Click a group to expand its PIDs, a row to show that process's ports, or the actions column to suspend, resume or kill it.</li>
+                  <li><strong>Apps</strong> — one row per program with a visible window: process count, CPU, memory, listening ports and the window title. Programs without a window stay in Processes.</li>
                   <li><strong>Activity</strong> — ports that appeared or disappeared while Doremon was running. It lives in memory, so it starts empty after a restart.</li>
                   <li><strong>Alerts</strong> — group-size and pinned-port notifications, newest first. A group alert is one row per process name and updates as the count changes. Click it to see the count over time; hover a point for its count and time. The row also shows the group's memory range and executable source, or how many paths when they differ. The graph starts again after a restart. Unread alerts raise the count on the tab and turn the tray icon red.</li>
                   <li><strong>Paused</strong> — the tray icon shows a pause badge in its top-right corner while monitoring is paused. An unread alert adds a red dot at the bottom-right.</li>
