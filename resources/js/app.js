@@ -1489,6 +1489,17 @@
     render();
   }
 
+  // The tab row holds five buttons and the filter controls on the right. A
+  // narrow window can make the two groups wider than the row, so the controls
+  // move to a second line and the buttons give up some side padding. Measure
+  // with the class off, because the class changes the layout the test reads.
+  function fitTabs() {
+    const tabs = document.querySelector('.tabs');
+    if (!tabs) return;
+    tabs.classList.remove('is-tight');
+    if (tabs.scrollWidth > tabs.clientWidth) tabs.classList.add('is-tight');
+  }
+
   // Only one filter runs at a time. The PID chip belongs to Ports and
   // Processes; the name chip belongs to Processes alone, the one table it
   // filters.
@@ -1514,6 +1525,7 @@
       nameChip.textContent = 'App ' + state.nameFilter;
       nameChip.title = 'Clear filter';
     }
+    fitTabs();
   }
 
   function setScannerStatus(kind, detail) {
@@ -2280,6 +2292,8 @@
     document.querySelectorAll('.tab').forEach((button) => {
       button.addEventListener('click', () => setActiveTab(button.dataset.tab));
     });
+
+    window.addEventListener('resize', fitTabs);
 
     document.querySelectorAll('th.sortable').forEach((th) => {
       th.addEventListener('click', () => {

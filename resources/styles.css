@@ -303,6 +303,24 @@ select {
   cursor: pointer;
 }
 
+/* A narrow window can push the tab row past its width. The buttons give up
+   some side padding, and the filter controls move to a second line, aligned
+   right; `fitTabs` in app.js sets the class on the nav. */
+.tabs.is-tight {
+  flex-wrap: wrap;
+}
+
+.tabs.is-tight .tab {
+  padding-left: 6px;
+  padding-right: 6px;
+}
+
+.tabs.is-tight .tabs-right {
+  flex-basis: 100%;
+  margin-left: 0;
+  justify-content: flex-end;
+}
+
 .tab:hover {
   color: var(--blue-900);
   background: var(--blue-050);
