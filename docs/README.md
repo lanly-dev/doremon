@@ -6,6 +6,8 @@
   enumeration, single instance, notification setup, storage and build internals.
 - [`decisions/`](decisions/) — one numbered record per design decision, with the
   context, the choice and its consequences.
+- [`todo.md`](todo.md) — ideas kept for later; nothing there is planned or
+  started.
 
 ## Adding a record
 
