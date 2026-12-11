@@ -16,8 +16,9 @@ the decisions behind them live in [`docs/`](docs/README.md).
   individual PIDs. Each group also shows the executable's publisher and file
   description, or a built-in description for protected Windows processes. The
   `Show` menu limits the list to apps, background processes or Windows
-  processes. The `Unknown` toggle shows only groups with no publisher or
-  description.
+  processes: an app has a window, a Windows process runs from the Windows
+  folder or has no readable path, and the rest are background. The `Unknown`
+  toggle shows only groups with no publisher or description.
 - **Apps** — one row per program with a visible window: its file icon, process
   count, CPU and memory totals, listening ports and the window title. Programs
   with no window stay in Processes.
@@ -169,6 +170,9 @@ resources/icons/           # app + tray icons
   program owns their window, not the app. The name then reads
   `ApplicationFrameHost · Store app`; the small line keeps the window title,
   and the icon is the frame host's.
+- The `Show` split is a guess. A Microsoft tool outside the Windows folder
+  counts as background, and a protected third-party process with no path
+  counts as Windows.
 
 ## Ideas for later
 
