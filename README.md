@@ -33,7 +33,7 @@ the decisions behind them live in [`docs/`](docs/README.md).
   a port that appears or disappears becomes an event with a timestamp. The
   **Hide UDP churn** toggle keeps UDP opens and closes out of the log.
 - **Link between views** — click a process to see only its ports, or a port to
-  filter by its PID. The chip in the Ports toolbar clears the filter.
+  filter by its PID. Click the chip to clear the filter.
 - **Pinned ports** — star a port to get a desktop notification when it starts or
   stops listening, even while the window is hidden.
 - **Process actions** — suspend, resume or kill a process after a confirmation;

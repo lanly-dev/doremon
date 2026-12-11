@@ -1383,6 +1383,7 @@
     $('unknownWrap').classList.toggle('hidden', tab !== 'processes');
     $('pinOnlyWrap').classList.toggle('hidden', tab !== 'ports');
     $('allSocketsWrap').classList.toggle('hidden', tab !== 'ports');
+    renderPidChip();
     document.querySelectorAll('.tab').forEach((button) => button.classList.toggle('is-active', button.dataset.tab === tab));
     document.querySelectorAll('.panel').forEach((panel) => panel.classList.toggle('is-active', panel.id === 'panel-' + tab));
     if (tab === 'alerts') markAlertsRead();
@@ -1397,16 +1398,16 @@
 
   function renderPidChip() {
     const chip = $('pidChip');
-    if (state.pidFilter == null) {
+    const onList = state.tab === 'ports' || state.tab === 'processes';
+    if (state.pidFilter == null || !onList) {
       chip.classList.add('hidden');
-      chip.innerHTML = '';
+      chip.textContent = '';
       return;
     }
     chip.classList.remove('hidden');
     const proc = state.processes.find((item) => item.pid === state.pidFilter);
-    chip.innerHTML =
-      'PID ' + escapeHtml(state.pidFilter) + (proc ? ' · ' + escapeHtml(proc.name) : '') +
-      '<button type="button" data-clear-pid="1" title="Clear filter">×</button>';
+    chip.textContent = 'PID ' + state.pidFilter + (proc ? ' · ' + proc.name : '');
+    chip.title = 'Clear filter';
   }
 
   function setScannerStatus(kind, detail) {
@@ -2224,12 +2225,10 @@
       render();
     });
 
-    $('pidChip').addEventListener('click', (event) => {
-      if (event.target.dataset.clearPid) {
-        state.pidFilter = null;
-        renderPidChip();
-        render();
-      }
+    $('pidChip').addEventListener('click', () => {
+      state.pidFilter = null;
+      renderPidChip();
+      render();
     });
 
     Neutralino.events.on('trayMenuItemClicked', async (event) => {

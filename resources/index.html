@@ -85,6 +85,7 @@
         </button>
 
         <div class="tabs-right">
+          <div class="chip hidden" id="pidChip"></div>
           <label class="limit-wrap hidden" id="groupLimitWrap" title="Alert when more than this many processes share a name. 0 turns the alert off.">
             Alert over
             <input class="num-input" id="groupLimit" type="number" min="0" max="9999" step="1" value="50" />
@@ -94,7 +95,6 @@
             <input type="checkbox" id="unknownOnly" />
             <span>Unknown</span>
           </label>
-          <div class="chip hidden" id="pidChip"></div>
           <label class="toggle" id="pinOnlyWrap" title="Show only pinned ports, including ones that are currently down">
             <input type="checkbox" id="pinOnly" />
             <span id="pinOnlyLabel">Pinned</span>
