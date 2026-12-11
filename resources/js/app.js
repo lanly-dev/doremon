@@ -104,6 +104,9 @@
     showAllSockets: false,
     pinOnly: false,
     unknownOnly: false,
+    // Processes "Show" filter: all, apps, background or windows. A title makes
+    // a row an app; otherwise the path decides between Windows and background.
+    procCategory: 'all',
     // "Hide UDP churn" keeps UDP opens/closes out of the log; pinned ports are
     // exempt and the Activity header reports the tally.
     hideUdp: false,
@@ -882,6 +885,19 @@
     );
   }
 
+  // Task Manager's three groups, built from the fields the scanner already
+  // sends. A visible window title makes a process an app. Without one, an
+  // executable in a root-level Windows folder, or a process with no readable
+  // path (a protected system process), is a Windows process. The rest are
+  // background processes.
+  function processCategory(proc) {
+    if (proc.title) return 'apps';
+    const path = String(proc.path || '');
+    if (!path) return 'windows';
+    const parts = path.split(/[\\/]/);
+    return parts.length > 1 && parts[1].toLowerCase() === 'windows' ? 'windows' : 'background';
+  }
+
   function renderProcesses() {
     let rows = processRows();
     // A click on an Apps row filters by executable name. The filter lives here
@@ -889,6 +905,9 @@
     if (state.nameFilter) {
       const name = state.nameFilter.toLowerCase();
       rows = rows.filter((proc) => String(proc.name || '').toLowerCase() === name);
+    }
+    if (state.procCategory !== 'all') {
+      rows = rows.filter((proc) => processCategory(proc) === state.procCategory);
     }
     let groups = processGroups(rows, state.sort.processes);
     if (state.unknownOnly) groups = groups.filter(isUnknownGroup);
@@ -1462,6 +1481,7 @@
     // filters on Ports, the group alert limit and unknown filter on Processes.
     $('groupLimitWrap').classList.toggle('hidden', tab !== 'processes');
     $('unknownWrap').classList.toggle('hidden', tab !== 'processes');
+    $('categoryWrap').classList.toggle('hidden', tab !== 'processes');
     $('pinOnlyWrap').classList.toggle('hidden', tab !== 'ports');
     $('allSocketsWrap').classList.toggle('hidden', tab !== 'ports');
     renderFilterChips();
@@ -1828,6 +1848,7 @@
       if (['ports', 'processes', 'apps', 'activity', 'alerts'].includes(prefs.tab)) state.tab = prefs.tab;
       if (typeof prefs.pinOnly === 'boolean') state.pinOnly = prefs.pinOnly;
       if (typeof prefs.unknownOnly === 'boolean') state.unknownOnly = prefs.unknownOnly;
+      if (['all', 'apps', 'background', 'windows'].includes(prefs.procCategory)) state.procCategory = prefs.procCategory;
       if (Number.isFinite(prefs.groupLimit)) state.groupLimit = Math.max(0, Math.min(9999, Math.round(prefs.groupLimit)));
       if (Array.isArray(prefs.expandedGroups)) {
         state.expandedGroups = new Set(prefs.expandedGroups.filter((name) => typeof name === 'string'));
@@ -1918,6 +1939,7 @@
       tab: state.tab,
       pinOnly: state.pinOnly,
       unknownOnly: state.unknownOnly,
+      procCategory: state.procCategory,
       expandedGroups: Array.from(state.expandedGroups),
       groupLimit: state.groupLimit,
       alerts: state.alerts.slice(0, ALERT_LIMIT).map((alert) => {
@@ -2256,6 +2278,12 @@
       renderProcesses();
     });
 
+    $('procCategory').addEventListener('change', (event) => {
+      state.procCategory = event.target.value;
+      savePrefs();
+      renderProcesses();
+    });
+
     $('clearEvents').addEventListener('click', () => {
       state.events = [];
       state.eventCount = 0;
@@ -2432,6 +2460,7 @@
     $('hideUdp').checked = state.hideUdp;
     $('pinOnly').checked = state.pinOnly;
     $('unknownOnly').checked = state.unknownOnly;
+    $('procCategory').value = state.procCategory;
     $('groupLimit').value = String(state.groupLimit);
     setActiveTab(state.tab);
     renderAlerts();

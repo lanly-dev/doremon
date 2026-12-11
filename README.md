@@ -15,7 +15,9 @@ the decisions behind them live in [`docs/`](docs/README.md).
   instance count, CPU, memory, ports and connections, which expands to the
   individual PIDs. Each group also shows the executable's publisher and file
   description, or a built-in description for protected Windows processes. The
-  `Unknown` toggle shows only groups with no publisher or description.
+  `Show` menu limits the list to apps, background processes or Windows
+  processes. The `Unknown` toggle shows only groups with no publisher or
+  description.
 - **Apps** — one row per program with a visible window: its file icon, process
   count, CPU and memory totals, listening ports and the window title. Programs
   with no window stay in Processes.
@@ -103,6 +105,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File resources\native\notify.ps1 
 | Type in the filter box | Filter by name, PID, port, address or state |
 | Click a group header | Expand or collapse every process with that name |
 | `Alert over` in Processes | Set the instance limit for a group alert; `0` turns it off |
+| `Show` in Processes | Limit the list to apps, background processes or Windows processes |
 | Click a group alert | Show or hide its count graph; hover a point for count and time |
 | Click a process or port row | Show only that process's ports, or filter by the owning PID |
 | Click an app row | Open Processes with only that program's processes |

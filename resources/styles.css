@@ -387,6 +387,32 @@ select {
   cursor: pointer;
 }
 
+/* Processes category menu: one small select beside the other table controls. */
+.cat-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-soft);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.cat-wrap select {
+  padding: 1px 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.cat-wrap select:focus {
+  outline: none;
+  border-color: var(--blue-500);
+  box-shadow: 0 0 0 2px var(--blue-050);
+}
+
 /* Group-alert limit: a number field sitting with the other table controls. */
 .limit-wrap {
   display: inline-flex;

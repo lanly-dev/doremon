@@ -37,7 +37,9 @@ through `Add-Type`, instead of running cmdlets on every snapshot:
   can belong to `ApplicationFrameHost.exe`, so its Apps row carries that
   program's name and icon. The row name then carries a `· Store app` label,
   built in `app.js` from the `STORE_HOSTS` set; the small line keeps the window
-  title.
+  title. The Processes tab's Show menu reuses the same fields: a title makes a
+  row an app; without one, a path under a root-level Windows folder, or no
+  readable path, makes it a Windows process; the rest are background.
 - **Sockets** — `GetExtendedTcpTable` and `GetExtendedUdpTable` from
   `iphlpapi.dll` return every socket with its owning PID, one call per table and
   address family, IPv4 and IPv6. The `NetTCPIP` cmdlets behind
