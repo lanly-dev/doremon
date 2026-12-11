@@ -65,6 +65,7 @@ The helper emits tab-separated lines, one snapshot at a time:
 ```
 BEGIN <tsMs> <cores>
 P <pid> <name> <cpuSeconds> <memBytes> <threads> <windowTitle> [<description> <company> <path>]
+I <path> <base64Png>
 L <proto> <address> <port> <state> <pid>
 M <processSource> <socketSource>
 END <tsMs>
@@ -75,6 +76,11 @@ END <tsMs>
 The Windows scanner appends the executable's file description, company name and
 path; the POSIX scanner leaves those fields empty, and the UI falls back to its
 name-based descriptions.
+
+`I` carries the file icon of a windowed process's executable as a base64 PNG.
+The Windows scanner sends one per path, once per run, using
+`ExtractAssociatedIcon` from System.Drawing; the app keeps the image in memory
+for the session. The POSIX scanner sends no `I` lines.
 
 `M` names the passes behind the snapshot: `native` or `fallback` per pass on
 Windows, `ps` plus the socket tool on POSIX. The status bar pairs it with the

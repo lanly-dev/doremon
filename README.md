@@ -16,9 +16,9 @@ the decisions behind them live in [`docs/`](docs/README.md).
   individual PIDs. Each group also shows the executable's publisher and file
   description, or a built-in description for protected Windows processes. The
   `Unknown` toggle shows only groups with no publisher or description.
-- **Apps** — one row per program with a visible window: its process count, CPU
-  and memory totals, listening ports and the window title. Programs with no
-  window stay in Processes.
+- **Apps** — one row per program with a visible window: its file icon, process
+  count, CPU and memory totals, listening ports and the window title. Programs
+  with no window stay in Processes.
 - **Group alerts** — when a process name passes a limit (50 by default), Doremon
   adds one row per name to the Alerts tab and paints that group's count badge.
   The row follows the count; a new notification comes only when the count moves
@@ -36,7 +36,8 @@ the decisions behind them live in [`docs/`](docs/README.md).
   a port that appears or disappears becomes an event with a timestamp. The
   **Hide UDP churn** toggle keeps UDP opens and closes out of the log.
 - **Link between views** — click a process to see only its ports, or a port to
-  filter by its PID. Click the chip to clear the filter.
+  filter by its PID. Click an app to open its processes in Processes. Click the
+  chip to clear the filter.
 - **Pinned ports** — star a port to get a desktop notification when it starts or
   stops listening, even while the window is hidden.
 - **Process actions** — suspend, resume or kill a process after a confirmation;
@@ -104,6 +105,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File resources\native\notify.ps1 
 | `Alert over` in Processes | Set the instance limit for a group alert; `0` turns it off |
 | Click a group alert | Show or hide its count graph; hover a point for count and time |
 | Click a process or port row | Show only that process's ports, or filter by the owning PID |
+| Click an app row | Open Processes with only that program's processes |
 | `☆` / `★` | Pin or unpin a port for open/close alerts |
 | `Pinned` / `Unknown` toggles | Show only pinned ports / publisher-less groups |
 | `Suspend` / `Resume` / `Kill` | Freeze, continue or terminate a process |

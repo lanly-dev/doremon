@@ -91,6 +91,11 @@
     tab: 'ports',
     query: '',
     pidFilter: null,
+    // Executable name an Apps row put in view. Processes only, session only.
+    nameFilter: null,
+    // Executable path -> base64 PNG from the scanner. Session only: the files
+    // change rarely and the rows are rebuilt every snapshot.
+    icons: new Map(),
     showAllSockets: false,
     pinOnly: false,
     unknownOnly: false,
@@ -252,6 +257,12 @@
     const ts = snapshot.endedAt || snapshot.ts || Date.now();
     const cores = snapshot.cores || state.cores || 1;
     state.cores = cores;
+
+    // An icon arrives once per executable path; the image stays in memory for
+    // the session.
+    if (snapshot.icons) {
+      for (const path of Object.keys(snapshot.icons)) state.icons.set(path, snapshot.icons[path]);
+    }
 
     const dt = state.prevTs ? (ts - state.prevTs) / 1000 : 0;
     const nameByPid = new Map();
@@ -867,7 +878,13 @@
   }
 
   function renderProcesses() {
-    const rows = processRows();
+    let rows = processRows();
+    // A click on an Apps row filters by executable name. The filter lives here
+    // so the Apps list keeps its own full set of rows.
+    if (state.nameFilter) {
+      const name = state.nameFilter.toLowerCase();
+      rows = rows.filter((proc) => String(proc.name || '').toLowerCase() === name);
+    }
     let groups = processGroups(rows, state.sort.processes);
     if (state.unknownOnly) groups = groups.filter(isUnknownGroup);
 
@@ -888,6 +905,11 @@
         if (proc.title && proc.title.length > title.length) title = proc.title;
       }
       group.title = title;
+      // The icon comes from a member's executable file. A protected program
+      // reports no path, or a path with no readable icon, so it keeps the
+      // placeholder.
+      const pictured = group.members.find((proc) => proc.path && state.icons.get(proc.path));
+      group.icon = pictured ? state.icons.get(pictured.path) : '';
     }
     return groups;
   }
@@ -900,9 +922,12 @@
     const desc = group.title || meta.label;
     const descTitle = meta.title;
     return (
-      '<tr>' +
+      '<tr class="app-row" data-app="' + escapeHtml(group.name) + '">' +
       '<td><div class="proc-cell group-cell">' +
-      '<div class="group-head">' +
+      '<div class="group-head app-head">' +
+      (group.icon
+        ? '<img class="app-icon" src="data:image/png;base64,' + group.icon + '" alt="" />'
+        : '<span class="app-icon app-icon-empty" aria-hidden="true"></span>') +
       '<span class="proc-name">' + escapeHtml(group.name) + '</span>' +
       '</div>' +
       '<span class="group-desc" title="' + escapeHtml(descTitle) + '">' + escapeHtml(desc) + '</span>' +
@@ -1431,7 +1456,7 @@
     $('unknownWrap').classList.toggle('hidden', tab !== 'processes');
     $('pinOnlyWrap').classList.toggle('hidden', tab !== 'ports');
     $('allSocketsWrap').classList.toggle('hidden', tab !== 'ports');
-    renderPidChip();
+    renderFilterChips();
     document.querySelectorAll('.tab').forEach((button) => button.classList.toggle('is-active', button.dataset.tab === tab));
     document.querySelectorAll('.panel').forEach((panel) => panel.classList.toggle('is-active', panel.id === 'panel-' + tab));
     if (tab === 'alerts') markAlertsRead();
@@ -1440,22 +1465,47 @@
 
   function setPidFilter(pid) {
     state.pidFilter = state.pidFilter === pid ? null : pid;
-    renderPidChip();
+    if (state.pidFilter != null) state.nameFilter = null;
+    renderFilterChips();
     render();
   }
 
-  function renderPidChip() {
-    const chip = $('pidChip');
-    const onList = state.tab === 'ports' || state.tab === 'processes';
-    if (state.pidFilter == null || !onList) {
-      chip.classList.add('hidden');
-      chip.textContent = '';
-      return;
+  // An Apps row links to Processes the way a process row links to Ports: the
+  // target table opens with one name in view, and a chip clears it. The group
+  // is expanded so its processes are on screen, not just the summary row.
+  function setNameFilter(name) {
+    state.nameFilter = name;
+    state.pidFilter = null;
+    state.expandedGroups.add(groupKey(name));
+    setActiveTab('processes');
+    render();
+  }
+
+  // Only one filter runs at a time. The PID chip belongs to Ports and
+  // Processes; the name chip belongs to Processes alone, the one table it
+  // filters.
+  function renderFilterChips() {
+    const pidChip = $('pidChip');
+    const onPorts = state.tab === 'ports' || state.tab === 'processes';
+    if (state.pidFilter == null || !onPorts) {
+      pidChip.classList.add('hidden');
+      pidChip.textContent = '';
+    } else {
+      const proc = state.processes.find((item) => item.pid === state.pidFilter);
+      pidChip.classList.remove('hidden');
+      pidChip.textContent = 'PID ' + state.pidFilter + (proc ? ' · ' + proc.name : '');
+      pidChip.title = 'Clear filter';
     }
-    chip.classList.remove('hidden');
-    const proc = state.processes.find((item) => item.pid === state.pidFilter);
-    chip.textContent = 'PID ' + state.pidFilter + (proc ? ' · ' + proc.name : '');
-    chip.title = 'Clear filter';
+
+    const nameChip = $('nameChip');
+    if (!state.nameFilter || state.tab !== 'processes') {
+      nameChip.classList.add('hidden');
+      nameChip.textContent = '';
+    } else {
+      nameChip.classList.remove('hidden');
+      nameChip.textContent = 'App ' + state.nameFilter;
+      nameChip.title = 'Clear filter';
+    }
   }
 
   function setScannerStatus(kind, detail) {
@@ -2268,14 +2318,26 @@
       const row = event.target.closest('tr');
       if (!row || !row.dataset.pid) return;
       state.pidFilter = Number(row.dataset.pid);
-      renderPidChip();
+      state.nameFilter = null;
+      renderFilterChips();
       setActiveTab('ports');
       render();
     });
 
+    $('appsBody').addEventListener('click', (event) => {
+      const row = event.target.closest('tr[data-app]');
+      if (row) setNameFilter(row.dataset.app);
+    });
+
     $('pidChip').addEventListener('click', () => {
       state.pidFilter = null;
-      renderPidChip();
+      renderFilterChips();
+      render();
+    });
+
+    $('nameChip').addEventListener('click', () => {
+      state.nameFilter = null;
+      renderFilterChips();
       render();
     });
 

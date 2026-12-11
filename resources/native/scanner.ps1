@@ -474,6 +474,69 @@ function Get-DoremonProcessDetails([int]$ProcessId) {
   return $details
 }
 
+# App icons. Each executable path is read once per scanner run and sent as one
+# base64 PNG on an I line; the app keeps the image in memory, so a snapshot
+# does not carry it again. A path that gives no icon is cached as empty and the
+# app draws its placeholder instead.
+$script:iconCache = @{}
+$script:iconReady = $null
+
+function Get-AppIcon([string]$path) {
+  if ([string]::IsNullOrEmpty($path)) { return '' }
+  if ($script:iconCache.ContainsKey($path)) { return $script:iconCache[$path] }
+
+  if ($null -eq $script:iconReady) {
+    try {
+      Add-Type -AssemblyName System.Drawing -ErrorAction Stop
+      $script:iconReady = $true
+    } catch {
+      $script:iconReady = $false
+    }
+  }
+
+  $data = ''
+  if ($script:iconReady) {
+    $icon = $null
+    $bitmap = $null
+    $stream = $null
+    try {
+      $icon = [System.Drawing.Icon]::ExtractAssociatedIcon($path)
+      if ($null -ne $icon) {
+        $bitmap = $icon.ToBitmap()
+        $stream = New-Object System.IO.MemoryStream
+        $bitmap.Save($stream, [System.Drawing.Imaging.ImageFormat]::Png)
+        $data = [Convert]::ToBase64String($stream.ToArray())
+      }
+    } catch {
+      $data = ''
+    } finally {
+      if ($null -ne $stream) { $stream.Dispose() }
+      if ($null -ne $bitmap) { $bitmap.Dispose() }
+      if ($null -ne $icon) { $icon.Dispose() }
+    }
+  }
+
+  $script:iconCache[$path] = $data
+  return $data
+}
+
+function Send-AppIcon([string]$path) {
+  if ($script:iconCache.ContainsKey($path)) { return }
+  $icon = Get-AppIcon $path
+  if ($icon) { Emit "I`t$path`t$icon" }
+}
+
+# Native process rows carry the path in the last field. Only a row with a title
+# can become an app row, so no other path is read.
+function Send-NativeAppIcons([string[]]$rows) {
+  foreach ($line in $rows) {
+    $fields = $line.Split([char]9)
+    if ($fields.Length -lt 10) { continue }
+    if ([string]::IsNullOrEmpty($fields[6]) -or [string]::IsNullOrEmpty($fields[9])) { continue }
+    Send-AppIcon $fields[9]
+  }
+}
+
 # Fallback for a host where the native type cannot be compiled. Every row pays
 # a handle open for CPU and the image path, and a window enumeration for the
 # title.
@@ -495,6 +558,9 @@ function Emit-PsProcesses {
 
     $details = Get-DoremonProcessDetails $p.Id
     Emit "P`t$($p.Id)`t$($p.ProcessName)`t$cpu`t$mem`t$threads`t$title`t$($details.description)`t$($details.company)`t$($details.path)"
+    if (-not [string]::IsNullOrEmpty($title) -and -not [string]::IsNullOrEmpty($details.path)) {
+      Send-AppIcon $details.path
+    }
   }
 }
 
@@ -564,6 +630,7 @@ while ($true) {
   }
   if ($null -ne $processRows) {
     foreach ($line in $processRows) { Emit $line }
+    Send-NativeAppIcons $processRows
   } else {
     Emit-PsProcesses
   }

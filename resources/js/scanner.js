@@ -64,6 +64,7 @@ const Scanner = (() => {
         cores: Number(fields[2]) || 1,
         processes: [],
         sockets: [],
+        icons: {},
         sources: null,
       };
       return;
@@ -84,6 +85,13 @@ const Scanner = (() => {
         company: f[8] || '',
         path: f[9] || '',
       });
+      return;
+    }
+
+    // App icons: one base64 PNG per executable path, sent once per scanner run.
+    if (tag === 'I') {
+      const f = line.split('\t');
+      if (f[1] && f[2]) partial.icons[f[1]] = f[2];
       return;
     }
 
