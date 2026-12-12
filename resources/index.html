@@ -137,7 +137,8 @@
               </thead>
               <tbody id="portsBody"></tbody>
             </table>
-            <p class="empty hidden" id="portsEmpty">No matching ports. Listening sockets appear here as soon as they open.</p>
+            <p class="empty hidden" id="portsEmpty">No matching ports. Listening sockets appear here as soon as they open.<span class="hidden" data-filter-clear> <button type="button" class="link-btn" data-clear-filters>Clear filter</button> to see all ports.</span></p>
+            <p class="filter-hint hidden" data-filter-hint>Filtered list. <button type="button" class="link-btn" data-clear-filters>Clear filter</button> to see all ports.</p>
           </div>
         </section>
 
@@ -160,7 +161,8 @@
               </thead>
               <tbody id="procsBody"></tbody>
             </table>
-            <p class="empty hidden" id="procsEmpty">No matching processes.</p>
+            <p class="empty hidden" id="procsEmpty">No matching processes.<span class="hidden" data-filter-clear> <button type="button" class="link-btn" data-clear-filters>Clear filter</button> to see all processes.</span></p>
+            <p class="filter-hint hidden" data-filter-hint>Filtered list. <button type="button" class="link-btn" data-clear-filters>Clear filter</button> to see all processes.</p>
           </div>
         </section>
 
@@ -178,7 +180,8 @@
               </thead>
               <tbody id="appsBody"></tbody>
             </table>
-            <p class="empty hidden" id="appsEmpty">No apps with a window. A program shows up here when it opens one.</p>
+            <p class="empty hidden" id="appsEmpty">No apps with a window. A program shows up here when it opens one.<span class="hidden" data-filter-clear> <button type="button" class="link-btn" data-clear-filters>Clear filter</button> to see all apps.</span></p>
+            <p class="filter-hint hidden" data-filter-hint>Filtered list. <button type="button" class="link-btn" data-clear-filters>Clear filter</button> to see all apps.</p>
           </div>
         </section>
 
@@ -226,7 +229,8 @@
                   <li><strong>Alerts</strong> — group-size and pinned-port notifications, newest first. A group alert is one row per process name and updates as the count changes. Click it to see the count over time; hover a point for its count and time. The row also shows the group's memory range and executable source, or how many paths when they differ. The graph starts again after a restart. Unread alerts raise the count on the tab and turn the tray icon red.</li>
                   <li><strong>Paused</strong> — the tray icon shows a pause badge in its top-right corner while monitoring is paused. An unread alert adds a red dot at the bottom-right.</li>
                 </ul>
-                <p>The filter box narrows the open table by name, PID, port, address or state. The status bar shows the age of the last scan, whether it came from the native or fallback pass, and how many rows the open table shows and how many it holds without filters, like 12 of 170 rows. On Processes the total counts table rows; each process group is one row.</p>
+                <p><strong>Suspend</strong> freezes the process; it keeps its memory and can be resumed. <strong>Kill</strong> ends the process, so unsaved work is lost. Both ask for confirmation first.</p>
+                <p>The filter box narrows the open table by name, PID, port, address or state. When a filter leaves a short or empty list, a Clear filter link appears. The status bar shows the age of the last scan, whether it came from the native or fallback pass, and how many rows the open table shows and how many it holds without filters, like 12 of 170 rows. On Processes the total counts table rows; each process group is one row.</p>
               </section>
 
               <section class="settings-tabpanel hidden" id="settingsPanelTerms" role="tabpanel" aria-labelledby="settingsTabTerms" data-settings-panel="terms">

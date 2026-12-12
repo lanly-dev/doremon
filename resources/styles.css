@@ -819,6 +819,28 @@ select {
   font-size: 11px;
 }
 
+.filter-hint {
+  margin: 0;
+  padding: 10px 12px;
+  color: var(--ink-soft);
+  font-size: 11px;
+  text-align: center;
+}
+
+.link-btn {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--blue-700);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.link-btn:hover {
+  color: var(--blue-900);
+}
+
 /* ---------- activity ---------- */
 
 .activity-head {
@@ -1313,9 +1335,10 @@ select {
     padding-right: 4px;
   }
 
-  /* The ten-column table gives each numeric cell about 60 px. A smaller
-     font and less side padding keep values such as `5.74 GB` whole. */
-  #panel-processes .grid td.num {
+  /* The narrow numeric cells of the Processes and Apps tables get about
+     60 px. A smaller font and less side padding keep values whole. */
+  #panel-processes .grid td.num,
+  #panel-apps .grid td.num {
     font-size: 10px;
     padding-left: 4px;
     padding-right: 4px;
@@ -1326,6 +1349,29 @@ select {
     font-size: 10px;
     padding: 1px 4px;
   }
+
+}
+
+/* Port numbers, PIDs and the protocol need room from 860 px down: the base
+   6% Proto column cuts `PROTO` and `udp`/`tcp`, and the 10 px padding leaves
+   too little for five-digit port numbers and PIDs. */
+@media (max-width: 860px) {
+  #panel-ports .grid thead th {
+    font-size: 9px;
+    letter-spacing: 0.3px;
+    padding-left: 4px;
+    padding-right: 4px;
+  }
+
+  #panel-ports .grid tbody td {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+
+  #panel-ports .grid th:nth-child(2) { width: 10%; }
+  #panel-ports .grid th:nth-child(3) { width: 9%; }
+  #panel-ports .grid th:nth-child(5) { width: 18%; }
+  #panel-ports .grid th:nth-child(7) { width: 10%; }
 }
 
 @media (max-width: 600px) {
@@ -1355,4 +1401,18 @@ select {
   #panel-processes .grid th:nth-child(4) { width: 14%; }
   #panel-processes .grid th:nth-child(6) { width: 12%; }
   #panel-processes .grid th:nth-child(10) { width: 23%; }
+
+  /* The Apps table has five columns; give its numbers more room. */
+  #panel-apps .grid thead th,
+  #panel-apps .grid tbody td {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+
+  #panel-apps .grid th:nth-child(1) { width: 42%; }
+  #panel-apps .grid th:nth-child(2) { width: 12%; }
+  #panel-apps .grid th:nth-child(3) { width: 12%; }
+  #panel-apps .grid th:nth-child(4) { width: 20%; }
+  #panel-apps .grid th:nth-child(5) { width: 14%; }
+
 }

@@ -44,6 +44,9 @@
   // the log file; see reportBridgeFailure().
   const WATCHDOG_KEY = 'doremon.watchdog';
   const STATUS_HINT = 'Close the window to keep monitoring from the tray.';
+  // A filtered table with fewer rows than this gets a clear-filter hint under
+  // the last row; a longer list relies on the footer count.
+  const SHORT_LIST_ROWS = 8;
   const isWindows = () => typeof NL_OS !== 'undefined' && NL_OS === 'Windows';
 
   // Windows will not let an unelevated process read the image path of protected
@@ -397,6 +400,34 @@
     if (panel) panel.dataset.rowTotal = String(total);
   }
 
+  // Which filters apply to the open table: the search and PID chip to every
+  // table, the name chip, Show and Unknown to Processes, Pinned to Ports. All
+  // sockets only widens the Ports scope, so it does not count.
+  function hasActiveFilter() {
+    if (state.query || state.pidFilter != null) return true;
+    if (state.tab === 'ports') return state.pinOnly;
+    if (state.tab === 'processes') {
+      return Boolean(state.nameFilter) || state.procCategory !== 'all' || state.unknownOnly;
+    }
+    return false;
+  }
+
+  function clearFilters() {
+    state.query = '';
+    state.pidFilter = null;
+    state.nameFilter = null;
+    state.procCategory = 'all';
+    state.unknownOnly = false;
+    state.pinOnly = false;
+    $('search').value = '';
+    $('procCategory').value = 'all';
+    $('unknownOnly').checked = false;
+    $('pinOnly').checked = false;
+    renderFilterChips();
+    savePrefs();
+    render();
+  }
+
   // The footer shows the rows the open table displays after filters, and the
   // rows it holds without them. An expanded process group adds one row per
   // member. Activity and Alerts are lists, so they show a plain count.
@@ -410,6 +441,12 @@
     const all = Number.isFinite(stored) ? Math.max(stored, rows) : rows;
     const unit = all === 1 ? ' row' : ' rows';
     out.textContent = all > rows ? rows + ' of ' + all + unit : all + unit;
+
+    const filtered = hasActiveFilter();
+    const clear = panel.querySelector('[data-filter-clear]');
+    if (clear) clear.classList.toggle('hidden', !filtered);
+    const hint = panel.querySelector('[data-filter-hint]');
+    if (hint) hint.classList.toggle('hidden', !(filtered && rows > 0 && rows < SHORT_LIST_ROWS));
   }
 
   function render() {
@@ -2291,6 +2328,12 @@
     });
     document.addEventListener('keydown', (event) => {
       if (event.key === 'Escape' && !$('settingsBackdrop').classList.contains('hidden')) closeSettings();
+    });
+    document.addEventListener('click', (event) => {
+      if (event.target.closest('[data-clear-filters]')) {
+        event.preventDefault();
+        clearFilters();
+      }
     });
     window.addEventListener('beforeunload', flushPrefs);
 
