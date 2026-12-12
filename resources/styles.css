@@ -565,14 +565,14 @@ select {
 
 #panel-processes .grid th:nth-child(1) { width: 16%; }
 #panel-processes .grid th:nth-child(2) { width: 9%; }
-#panel-processes .grid th:nth-child(3) { width: 8%; }
-#panel-processes .grid th:nth-child(4) { width: 8%; }
+#panel-processes .grid th:nth-child(3) { width: 9%; }
+#panel-processes .grid th:nth-child(4) { width: 11%; }
 #panel-processes .grid th:nth-child(5) { width: 8%; }
 #panel-processes .grid th:nth-child(6) { width: 7%; }
 #panel-processes .grid th:nth-child(7) { width: 7%; }
-#panel-processes .grid th:nth-child(8) { width: 8%; }
-#panel-processes .grid th:nth-child(9) { width: 14%; }
-#panel-processes .grid th:nth-child(10) { width: 16%; }
+#panel-processes .grid th:nth-child(8) { width: 6%; }
+#panel-processes .grid th:nth-child(9) { width: 9%; }
+#panel-processes .grid th:nth-child(10) { width: 18%; }
 
 #panel-apps .grid th:nth-child(1) { width: 52%; }
 #panel-apps .grid th:nth-child(2) { width: 10%; }
@@ -1301,4 +1301,58 @@ select {
   #statusRows {
     margin-left: auto;
   }
+}
+
+@media (min-width: 601px) and (max-width: 860px) {
+  /* Short headings still need room: `PROC` fits a 6% column only with a
+     smaller font and tight side padding. */
+  #panel-processes .grid thead th {
+    font-size: 9px;
+    letter-spacing: 0.3px;
+    padding-left: 4px;
+    padding-right: 4px;
+  }
+
+  /* The ten-column table gives each numeric cell about 60 px. A smaller
+     font and less side padding keep values such as `5.74 GB` whole. */
+  #panel-processes .grid td.num {
+    font-size: 10px;
+    padding-left: 4px;
+    padding-right: 4px;
+  }
+
+  /* Both action buttons must fit side by side or the cell clips them. */
+  #panel-processes .grid td.actions-col .btn {
+    font-size: 10px;
+    padding: 1px 4px;
+  }
+}
+
+@media (max-width: 600px) {
+  /* Ten columns do not fit a very narrow window. The table squeezed each
+     one until every heading and many values ended in an ellipsis. Hide the
+     columns that change least, and keep the rest wide enough to read. */
+  #panel-processes .grid thead th {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+
+  #panel-processes .grid tbody td {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+
+  #panel-processes .grid tr > :nth-child(5), /* Threads */
+  #panel-processes .grid tr > :nth-child(7), /* Conns */
+  #panel-processes .grid tr > :nth-child(8), /* Procs: the badge shows the count */
+  #panel-processes .grid tr > :nth-child(9) { /* Window title */
+    display: none;
+  }
+
+  #panel-processes .grid th:nth-child(1) { width: 26%; }
+  #panel-processes .grid th:nth-child(2) { width: 13%; }
+  #panel-processes .grid th:nth-child(3) { width: 12%; }
+  #panel-processes .grid th:nth-child(4) { width: 14%; }
+  #panel-processes .grid th:nth-child(6) { width: 12%; }
+  #panel-processes .grid th:nth-child(10) { width: 23%; }
 }

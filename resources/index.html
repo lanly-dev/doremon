@@ -42,24 +42,24 @@
           <span class="stat-label">Processes</span>
           <span class="stat-value" id="statProcs">—</span>
         </div>
-        <div class="stat">
-          <span class="stat-label">Listening ports</span>
+        <div class="stat" title="Listening TCP ports">
+          <span class="stat-label">Listening</span>
           <span class="stat-value" id="statPorts">—</span>
         </div>
-        <div class="stat">
-          <span class="stat-label">TCP connections</span>
+        <div class="stat" title="Established TCP connections of all processes">
+          <span class="stat-label">Conns</span>
           <span class="stat-value" id="statConns">—</span>
         </div>
-        <div class="stat">
-          <span class="stat-label">CPU (total)</span>
+        <div class="stat" title="CPU use of all processes; it can pass 100% on a multi-core machine">
+          <span class="stat-label">CPU</span>
           <span class="stat-value" id="statCpu">—</span>
         </div>
         <div class="stat">
           <span class="stat-label">Memory</span>
           <span class="stat-value" id="statMem">—</span>
         </div>
-        <div class="stat">
-          <span class="stat-label">Port events</span>
+        <div class="stat" title="Ports that opened or closed since the app started">
+          <span class="stat-label">Events</span>
           <span class="stat-value" id="statEvents">0</span>
         </div>
       </section>
@@ -150,11 +150,11 @@
                   <th class="sortable num" data-sort="pid">PID</th>
                   <th class="sortable num" data-sort="cpuPct">CPU %</th>
                   <th class="sortable num" data-sort="mem">Memory</th>
-                  <th class="sortable num" data-sort="threads">Threads</th>
+                  <th class="sortable num" data-sort="threads" title="Threads used by the process">Thr</th>
                   <th class="sortable num" data-sort="portCount">Ports</th>
-                  <th class="sortable num" data-sort="connCount">Conns</th>
-                  <th class="sortable num" data-sort="count" title="Processes with this name. Click to sort groups by size.">Procs</th>
-                  <th>Window title</th>
+                  <th class="sortable num" data-sort="connCount" title="Established TCP connections made by the process; a group row adds its processes">Conns</th>
+                  <th class="sortable num" data-sort="count" title="Processes with this name. Click to sort groups by size.">Proc</th>
+                  <th title="Window title of the process">Title</th>
                   <th class="actions-col">Actions</th>
                 </tr>
               </thead>
