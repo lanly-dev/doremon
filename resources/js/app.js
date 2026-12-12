@@ -390,6 +390,28 @@
 
   /* ----------------------------------------------------------------- render */
 
+  // Each renderer stores its total on its own panel; a shared active-panel slot
+  // would let the last renderer overwrite a panel it does not own.
+  function setRowTotal(panelId, total) {
+    const panel = $(panelId);
+    if (panel) panel.dataset.rowTotal = String(total);
+  }
+
+  // The footer shows the rows the open table displays after filters, and the
+  // rows it holds without them. An expanded process group adds one row per
+  // member. Activity and Alerts are lists, so they show a plain count.
+  function updateRowCount() {
+    const panel = document.querySelector('.panel.is-active');
+    const out = $('statusRows');
+    if (!panel || !out) return;
+    const body = panel.querySelector('tbody');
+    const rows = body ? body.querySelectorAll('tr').length : panel.querySelectorAll('ul > li').length;
+    const stored = Number(panel.dataset.rowTotal);
+    const all = Number.isFinite(stored) ? Math.max(stored, rows) : rows;
+    const unit = all === 1 ? ' row' : ' rows';
+    out.textContent = all > rows ? rows + ' of ' + all + unit : all + unit;
+  }
+
   function render() {
     renderStats();
     renderPorts();
@@ -397,6 +419,7 @@
     renderApps();
     renderActivity();
     renderAlerts();
+    updateRowCount();
     renderHealth();
     updateTray();
   }
@@ -511,6 +534,10 @@
 
   function renderPorts() {
     const rows = portRows();
+    // The total is the same scope with no filters, so the footer can show how
+    // many rows a filter hides. A pinned port that is down exists only in the
+    // pinned view, so it stays out of the total.
+    const total = state.showAllSockets ? state.sockets.length : state.listeners.size;
     const body = $('portsBody');
     $('portsEmpty').classList.toggle('hidden', rows.length > 0);
 
@@ -540,6 +567,7 @@
       .join('');
 
     markSortedHeaders('ports');
+    setRowTotal('panel-ports', total);
   }
 
   function processRows() {
@@ -912,10 +940,19 @@
     let groups = processGroups(rows, state.sort.processes);
     if (state.unknownOnly) groups = groups.filter(isUnknownGroup);
 
+    // The footer total is the table with no filters, so a filter's count shows
+    // what it hides. An expanded group adds its members to both counts.
+    const allGroups = processGroups(state.processes, state.sort.processes);
+    const total = allGroups.reduce(
+      (sum, group) => sum + 1 + (state.expandedGroups.has(groupKey(group.name)) ? group.members.length : 0),
+      0
+    );
+
     $('procsEmpty').classList.toggle('hidden', groups.length > 0);
     $('procsBody').innerHTML = groups.map((group) => groupRowHtml(group)).join('');
 
     markSortedHeaders('processes');
+    setRowTotal('panel-processes', total);
   }
 
   // An app is a process with a visible window: the programs the user is
@@ -969,10 +1006,16 @@
 
   function renderApps() {
     const apps = appRows();
+    // The search box narrows Apps too; the total is every windowed program, one
+    // row per executable name.
+    const total = new Set(
+      state.processes.filter((proc) => proc.title).map((proc) => proc.name || 'unknown')
+    ).size;
     $('tabCountApps').textContent = String(apps.length);
     $('appsEmpty').classList.toggle('hidden', apps.length > 0);
     $('appsBody').innerHTML = apps.map((app) => appRowHtml(app)).join('');
     markSortedHeaders('apps');
+    setRowTotal('panel-apps', total);
   }
 
   function renderActivity() {
@@ -1018,6 +1061,7 @@
     if (deferSave) schedulePrefsSave();
     else savePrefs();
     renderAlerts();
+    updateRowCount();
     renderStats();
     updateTray();
   }
@@ -1489,6 +1533,7 @@
     document.querySelectorAll('.panel').forEach((panel) => panel.classList.toggle('is-active', panel.id === 'panel-' + tab));
     if (tab === 'alerts') markAlertsRead();
     savePrefs();
+    updateRowCount();
   }
 
   function setPidFilter(pid) {
@@ -2464,6 +2509,7 @@
     $('groupLimit').value = String(state.groupLimit);
     setActiveTab(state.tab);
     renderAlerts();
+    updateRowCount();
     renderStats();
 
     Scanner.init({

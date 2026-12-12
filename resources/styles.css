@@ -1295,4 +1295,10 @@ select {
   .status.hint {
     display: none;
   }
+
+  /* The hint's auto margin puts the row count at the right; without the
+     hint, the count takes the corner itself. */
+  #statusRows {
+    margin-left: auto;
+  }
 }
