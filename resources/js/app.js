@@ -447,6 +447,25 @@
     $('tabCountEvents').textContent = String(state.events.length);
     $('tabCountAlerts').textContent = state.unreadAlerts > 99 ? '99+' : String(state.unreadAlerts);
     $('tabCountAlerts').classList.toggle('is-new', state.unreadAlerts > 0);
+    fitStatValues();
+  }
+
+  // A narrow window can squeeze a stat card until its value wraps. Shrink the
+  // value until it fits on one line, down to a readable floor; past the floor it
+  // may wrap.
+  const STAT_FONT_FLOOR = 9;
+  function fitStatValues() {
+    document.querySelectorAll('.stat-value').forEach((el) => {
+      el.style.fontSize = '';
+      el.style.whiteSpace = 'nowrap';
+      const available = el.clientWidth;
+      let size = parseFloat(getComputedStyle(el).fontSize) || 13;
+      while (el.scrollWidth > available && size > STAT_FONT_FLOOR) {
+        size -= 1;
+        el.style.fontSize = size + 'px';
+      }
+      el.style.whiteSpace = '';
+    });
   }
 
   function portRows() {
@@ -1565,13 +1584,13 @@
     if (tabs.scrollWidth > tabs.clientWidth) tabs.classList.add('is-tight');
   }
 
-  // Only one filter runs at a time. The PID chip belongs to Ports and
-  // Processes; the name chip belongs to Processes alone, the one table it
-  // filters.
+  // Only one filter runs at a time. The PID chip belongs to every table that
+  // applies the PID filter: Ports, Processes and Apps. The name chip belongs to
+  // Processes alone, the one table it filters.
   function renderFilterChips() {
     const pidChip = $('pidChip');
-    const onPorts = state.tab === 'ports' || state.tab === 'processes';
-    if (state.pidFilter == null || !onPorts) {
+    const pidTable = state.tab === 'ports' || state.tab === 'processes' || state.tab === 'apps';
+    if (state.pidFilter == null || !pidTable) {
       pidChip.classList.add('hidden');
       pidChip.textContent = '';
     } else {
@@ -2366,7 +2385,10 @@
       button.addEventListener('click', () => setActiveTab(button.dataset.tab));
     });
 
-    window.addEventListener('resize', fitTabs);
+    window.addEventListener('resize', () => {
+      fitTabs();
+      fitStatValues();
+    });
 
     document.querySelectorAll('th.sortable').forEach((th) => {
       th.addEventListener('click', () => {
