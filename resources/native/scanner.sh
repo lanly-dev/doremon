@@ -6,6 +6,7 @@
 #   I <path> <base64Png>              (Windows only, once per path)
 #   L <proto> <address> <port> <state> <pid>
 #   M <processSource> <socketSource>
+#   A <0|1>                           (Windows only)
 #   END <tsMs>
 #
 # Usage: sh scanner.sh [intervalMs]

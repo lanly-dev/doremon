@@ -9,10 +9,11 @@ const AutoStart = (() => {
 
   const call = (args) => ScriptRunner.run({ source: SCRIPT.source, name: SCRIPT.name, args });
 
-  // The registry is the source of truth; a missing key or a non-Windows host
-  // simply reports false instead of surfacing a startup error. Reading also
-  // upgrades this copy's old --autostart-less entry, so an older install stops
-  // prompting at logon without the user touching the toggle.
+  // The Run key and the Task Manager approval switch are the source of truth;
+  // a missing entry or switch, or a non-Windows host, simply reports false
+  // instead of surfacing a startup error. Reading also upgrades this copy's old
+  // --autostart-less entry, so an older install stops prompting at logon
+  // without the user touching the toggle.
   async function status() {
     if (ScriptRunner.platform() !== 'Windows') return false;
     const pid = await Neutralino.app.getProcessId();
@@ -33,5 +34,27 @@ const AutoStart = (() => {
     return enabled;
   }
 
-  return { status, set };
+  // Fast status read for the paused poll and the toggle direction check. The
+  // helper above is authoritative at startup and for changes; this one avoids a
+  // PowerShell start on every poll. `reg query` exits with code 1 when the value
+  // is missing, so a missing Run value is off and a missing approval value is on.
+  // An even first approval byte is on and an odd one is off, like the helper.
+  async function statusFast() {
+    if (ScriptRunner.platform() !== 'Windows') return false;
+    const run = await Neutralino.os.execCommand(
+      'reg query "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v Doremon'
+    );
+    if (Number(run.exitCode) !== 0) return false;
+    const runLine = String(run.stdOut || '').match(/^\s+Doremon\s+REG_(?:SZ|EXPAND_SZ)\s+(.*)$/im);
+    if (!runLine || !runLine[1].trim()) return false;
+    const approved = await Neutralino.os.execCommand(
+      'reg query "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run" /v Doremon'
+    );
+    if (Number(approved.exitCode) !== 0) return true;
+    const match = String(approved.stdOut || '').match(/REG_BINARY\s+([0-9a-fA-F]{2})/);
+    if (!match) return true;
+    return (parseInt(match[1], 16) & 1) === 0;
+  }
+
+  return { status, statusFast, set };
 })();

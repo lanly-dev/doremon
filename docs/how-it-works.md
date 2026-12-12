@@ -74,6 +74,7 @@ P <pid> <name> <cpuSeconds> <memBytes> <threads> <windowTitle> [<description> <c
 I <path> <base64Png>
 L <proto> <address> <port> <state> <pid>
 M <processSource> <socketSource>
+A <0|1>
 END <tsMs>
 ```
 
@@ -92,6 +93,20 @@ for the session. The POSIX scanner sends no `I` lines.
 Windows, `ps` plus the socket tool on POSIX. The status bar pairs it with the
 age of the last snapshot and marks that amber once two intervals pass without a
 new one, or red when no snapshot has arrived.
+
+`A` is Windows only. It says whether the current user's `Doremon` Run entry
+exists and is not turned off in Task Manager or Settings. A missing entry, or
+an odd first byte in
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run\Doremon`,
+reads as `0`; otherwise it is `1`. The app sets the tray tick from this line, so
+the tick follows a change made in Task Manager while Doremon runs. POSIX
+helpers send no `A` line. `native/autostart.ps1` writes the approval value when
+the tray item is turned back on.
+
+While monitoring is paused the scanner is stopped, so the app reads the same
+Run and approval values with `reg query` every 2s and updates the tick from
+that. A tray toggle also reads the state first, so a change made in Task
+Manager cannot make the toggle go the wrong way.
 
 The scanner can run on its own to see what the app sees:
 

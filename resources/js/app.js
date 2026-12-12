@@ -33,6 +33,9 @@
   // up native tray work, so refresh the counts at most this often; state changes
   // such as pause, alerts or pin counts still apply immediately.
   const TRAY_STATUS_REFRESH_MS = 30000;
+  // While monitoring is paused the scanner is stopped, so read the Run entry
+  // and approval switch on this cadence to keep the tray tick current.
+  const AUTOSTART_POLL_MS = 2000;
   // Neutralino's webview client does not reconnect after its WebSocket drops.
   // The native tray keeps running, but tray clicks travel over that socket, so
   // a stale client looks alive and silently ignores "Open Doremon". Probe a
@@ -157,6 +160,10 @@
     // at start-up, so an entry removed by hand also unticks the menu item.
     autostart: false,
     autostartBusy: false,
+    // Paused-monitor poll for the Run entry and approval switch; the scanner's
+    // A line covers the running case.
+    autostartPoll: null,
+    autostartPollBusy: false,
     sort: {
       ports: { key: 'port', dir: 1 },
       processes: { key: 'cpuPct', dir: -1 },
@@ -352,6 +359,13 @@
     state.connTotal = connTotal;
     state.lastSnapshotAt = Date.now();
     state.snapshotSources = snapshot.sources || null;
+
+    // The scanner reads Doremon's Run entry and the Task Manager approval
+    // switch on every snapshot, so the tray tick follows a change made outside
+    // the app. POSIX snapshots carry no autostart field.
+    if (typeof snapshot.autostart === 'boolean' && state.autostart !== snapshot.autostart) {
+      state.autostart = snapshot.autostart;
+    }
 
     evaluatePinned(nextListeners);
 
@@ -1720,6 +1734,37 @@
     $('errorBar').classList.add('hidden');
   }
 
+  function stopAutostartPoll() {
+    if (state.autostartPoll !== null) {
+      clearInterval(state.autostartPoll);
+      state.autostartPoll = null;
+    }
+    state.autostartPollBusy = false;
+  }
+
+  async function refreshAutostart() {
+    if (state.autostartBusy || state.autostartPollBusy) return;
+    state.autostartPollBusy = true;
+    try {
+      const enabled = await AutoStart.statusFast();
+      if (enabled !== state.autostart) {
+        state.autostart = enabled;
+        updateTray();
+      }
+    } catch (error) {
+      // Keep the last known state; the next poll or the toggle retries.
+    } finally {
+      state.autostartPollBusy = false;
+    }
+  }
+
+  function startAutostartPoll() {
+    if (!isWindows()) return;
+    stopAutostartPoll();
+    refreshAutostart();
+    state.autostartPoll = setInterval(refreshAutostart, AUTOSTART_POLL_MS);
+  }
+
   function togglePause() {
     state.paused = !state.paused;
     const button = $('pauseBtn');
@@ -1728,7 +1773,9 @@
     if (state.paused) {
       Scanner.stop();
       setScannerStatus('paused');
+      startAutostartPoll();
     } else {
+      stopAutostartPoll();
       Scanner.start(state.interval);
     }
     updateTray();
@@ -1741,7 +1788,18 @@
       return;
     }
     state.autostartBusy = true;
-    const next = !state.autostart;
+    let current = state.autostart;
+    try {
+      current = await AutoStart.statusFast();
+    } catch (error) {
+      try {
+        current = await AutoStart.status();
+      } catch (ignored) {
+        // Both reads failed; the displayed state is the best fallback.
+      }
+    }
+    state.autostart = current;
+    const next = !current;
     try {
       await AutoStart.set(next);
       state.autostart = next;
@@ -1759,6 +1817,7 @@
     state.paused = false;
     $('pauseBtn').textContent = 'Pause';
     $('pauseBtn').classList.remove('is-paused');
+    stopAutostartPoll();
     Scanner.start(state.interval);
     updateTray();
   }
@@ -2601,7 +2660,8 @@
     setScannerStatus('starting');
     updateTray();
 
-    // The registry is the source of truth for the tray tick.
+    // The Run key and its Task Manager switch are the source of truth for the
+    // tray tick. The scanner also reports changes on every snapshot.
     AutoStart.status()
       .then((enabled) => {
         state.autostart = enabled;

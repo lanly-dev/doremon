@@ -85,8 +85,11 @@ Flags: `--clean` wipes `dist/` first, `--no-update` never touches `bin/`.
 
 `Tray → Start with Windows` registers Doremon in the current user's Run key and
 launches it hidden to the tray at sign-in. The item is ticked while the entry
-exists and removes it when clicked again. This needs the packaged executable;
-under `neu run` the toggle refuses. A shortcut in `shell:startup` works as well.
+exists and is allowed to start. If Task Manager or Settings turns Doremon off,
+the tick clears; turn it on in the tray to allow it again. The tick stays in
+step while monitoring is paused. Clicking a ticked item removes the entry. This
+needs the packaged executable; under `neu run` the toggle refuses. A shortcut
+in `shell:startup` works as well.
 
 ## Notifications
 

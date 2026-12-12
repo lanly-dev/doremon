@@ -66,6 +66,7 @@ const Scanner = (() => {
         sockets: [],
         icons: {},
         sources: null,
+        autostart: null,
       };
       return;
     }
@@ -112,6 +113,14 @@ const Scanner = (() => {
     if (tag === 'M') {
       const f = line.split('\t');
       partial.sources = { processes: f[1] || '', sockets: f[2] || '' };
+      return;
+    }
+
+    // The Windows helper reports whether Doremon's own Run entry is allowed to
+    // start, so the tray tick follows Task Manager. POSIX helpers send no A.
+    if (tag === 'A') {
+      const f = line.split('\t');
+      if (f[1] === '0' || f[1] === '1') partial.autostart = f[1] === '1';
       return;
     }
 

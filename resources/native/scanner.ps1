@@ -4,6 +4,7 @@
 #   P <pid> <name> <cpuSeconds> <memBytes> <threads> <windowTitle> <description> <company> <path>
 #   L <proto> <address> <port> <state> <pid>
 #   M <processSource> <socketSource>
+#   A <0|1>
 #   END <tsMs>
 # Runs as a single long-lived process so the app never pays PowerShell startup
 # cost on every refresh.
@@ -18,6 +19,26 @@ try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } 
 
 $cores = [Environment]::ProcessorCount
 $clean = "`r`n`t"
+
+# The Run entry and the Task Manager approval switch, read on every snapshot so
+# the tray tick follows a change made in Task Manager. Keep the value name and
+# the odd/even rule in step with native/autostart.ps1 and autostart.js statusFast.
+$autostartValue = 'Doremon'
+$autostartRunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$autostartApprovalKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
+
+function Get-AutostartState {
+  try {
+    $run = Get-ItemProperty -Path $autostartRunKey -Name $autostartValue -ErrorAction Stop
+    if ([string]::IsNullOrWhiteSpace([string]$run.$autostartValue)) { return 0 }
+  } catch {
+    return 0
+  }
+  $approved = $null
+  try { $approved = (Get-ItemProperty -Path $autostartApprovalKey -Name $autostartValue -ErrorAction Stop).$autostartValue } catch { }
+  if ($approved -is [byte[]] -and $approved.Length -gt 0 -and (($approved[0] -band 1) -eq 1)) { return 0 }
+  return 1
+}
 
 # One scanner per app instance. A page reload creates a new JavaScript context
 # that cannot see the previous helper, so each helper claims a lock named after
@@ -648,6 +669,7 @@ while ($true) {
   $processSource = if ($null -ne $processRows) { 'native' } else { 'fallback' }
   $socketSource = if ($null -ne $socketRows) { 'native' } else { 'fallback' }
   Emit "M`t$processSource`t$socketSource"
+  Emit "A`t$(Get-AutostartState)"
 
   Emit "END`t$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"
   Flush-Snapshot
