@@ -1497,7 +1497,7 @@
 
   /* ------------------------------------------------------------------- tray */
 
-  const countOf = (value, word) => value + ' ' + word + (value === 1 ? '' : 's');
+  const countOf = (value, one, many) => value + ' ' + (value === 1 ? one : many);
 
   function pinnedDownCount() {
     return Array.from(state.pinned.values()).filter((entry) => entry.up === false).length;
@@ -1528,9 +1528,9 @@
           state.scanner.state === 'error'
             ? 'Scanner error'
             : (state.paused ? 'Paused · ' : '') +
-              countOf(state.listeners.size, 'port') +
+              countOf(state.listeners.size, 'port', 'ports') +
               ' · ' +
-              countOf(state.processes.length, 'process') +
+              countOf(state.processes.length, 'process', 'processes') +
               pinnedStatusSuffix(),
         isDisabled: true,
       },
