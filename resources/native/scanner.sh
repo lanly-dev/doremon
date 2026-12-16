@@ -2,7 +2,7 @@
 # Doremon POSIX scanner (macOS / Linux).
 # Emits the same tab-separated stream as scanner.ps1 so the UI is identical:
 #   BEGIN <tsMs> <cores>
-#   P <pid> <name> <cpuSeconds> <memBytes> <threads> <title>
+#   P <pid> <name> <cpuSeconds> <memBytes> <threads> <title>   (Windows also appends details, metrics and ppid)
 #   I <path> <base64Png>              (Windows only, once per path)
 #   L <proto> <address> <port> <state> <pid>
 #   M <processSource> <socketSource>

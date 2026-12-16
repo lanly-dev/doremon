@@ -986,20 +986,26 @@ select {
   margin-top: 5px;
 }
 
-.alerts .chart-plot {
+.alerts .chart-plot,
+.profile-plot {
   position: relative;
   display: block;
-  height: 44px;
   cursor: crosshair;
 }
 
-.alerts .chart-plot svg {
+.alerts .chart-plot {
+  height: 44px;
+}
+
+.alerts .chart-plot svg,
+.profile-plot svg {
   display: block;
   width: 100%;
   height: 100%;
 }
 
-.alerts .chart-plot .chart-dot {
+.alerts .chart-plot .chart-dot,
+.profile-plot .chart-dot {
   position: absolute;
   width: 7px;
   height: 7px;
@@ -1011,7 +1017,8 @@ select {
   pointer-events: none;
 }
 
-.alerts .chart-plot .chart-tip {
+.alerts .chart-plot .chart-tip,
+.profile-plot .chart-tip {
   position: absolute;
   top: 0;
   transform: translateX(-50%);
@@ -1033,7 +1040,8 @@ select {
   vector-effect: non-scaling-stroke;
 }
 
-.alerts .alert-chart .chart-line {
+.alerts .alert-chart .chart-line,
+.profile-plot .chart-line {
   fill: none;
   stroke: var(--blue-900);
   stroke-width: 1.5;
@@ -1119,6 +1127,211 @@ select {
 
 .hidden {
   display: none !important;
+}
+
+/* ---------- profile ---------- */
+
+.profile-view {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px 14px;
+}
+
+.profile-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.profile-target {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--blue-900);
+  font-weight: 600;
+}
+
+.profile-empty {
+  padding: 30px 12px;
+}
+
+.profile-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-sunken);
+}
+
+.profile-duration {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ink-soft);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.profile-duration .num-input {
+  width: 58px;
+}
+
+.profile-status {
+  margin-left: auto;
+  color: var(--ink-faint);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.profile-status.is-recording {
+  color: var(--blue-700);
+  font-weight: 600;
+}
+
+.profile-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.profile-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 10px 7px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.profile-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.profile-metric {
+  color: var(--ink-soft);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+
+.profile-current {
+  color: var(--blue-900);
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.profile-peak {
+  color: var(--ink-faint);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.profile-plot {
+  height: 68px;
+  margin-top: 3px;
+}
+
+.profile-collecting {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-faint);
+  font-size: 10px;
+}
+
+.profile-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--ink-faint);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.profile-meta > span {
+  white-space: nowrap;
+}
+
+.profile-meta .profile-range {
+  color: var(--ink-soft);
+}
+
+/* Right-click menu on process and group rows. */
+.context-menu {
+  position: fixed;
+  z-index: 60;
+  min-width: 148px;
+  max-width: min(360px, calc(100vw - 8px));
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--surface);
+  box-shadow: 0 10px 28px rgba(6, 48, 82, 0.24);
+}
+
+.context-menu button {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.context-menu button:hover,
+.context-menu button:focus-visible {
+  outline: none;
+  background: var(--blue-050);
+  color: var(--blue-900);
+}
+
+.grid tbody tr[tabindex]:focus-visible {
+  outline: 2px solid var(--blue-600);
+  outline-offset: -2px;
+}
+
+@media (max-width: 560px) {
+  .profile-cards {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 600px) {
+  .profile-controls {
+    gap: 7px;
+  }
+
+  .profile-status {
+    flex-basis: 100%;
+    margin-left: 0;
+  }
 }
 
 /* ---------- settings ---------- */

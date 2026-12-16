@@ -30,7 +30,14 @@ through `Add-Type`, instead of running cmdlets on every snapshot:
   and thread count. CPU time and image path come from `OpenProcess` with
   `PROCESS_QUERY_LIMITED_INFORMATION`, then `GetProcessTimes` and
   `QueryFullProcessImageName`; a process that denies even that access reports no
-  path and zero CPU instead of failing the snapshot. Window titles come from one
+  path and zero CPU instead of failing the snapshot. On the same handle,
+  `GetProcessMemoryInfo` (`PROCESS_MEMORY_COUNTERS_EX.PrivateUsage`) gives
+  private bytes, `GetProcessHandleCount` gives the handle count and
+  `GetGuiResources(handle, 0/1)` gives GDI and USER object counts. One
+  `CreateToolhelp32Snapshot` pass with `Process32FirstW`/`Process32NextW` builds
+  a PID-to-parent-PID map for the Doremon process tree. A process that denies
+  the handle reports zero for those four metrics; its parent PID still comes
+  from the toolhelp map. Window titles come from one
   `EnumWindows` pass — the first visible, unowned top-level window per PID — and
   each executable's version resource is read once per scanner run and cached by
   path. The rule is the window owner, not the app package: a Store app's window
@@ -54,7 +61,9 @@ Both passes have a cmdlet fallback: for a host where the type cannot be
 compiled, and for a cycle whose pass fails.
 
 - `Emit-PsProcesses` walks `Get-Process`, paying a handle open and a window
-  enumeration per row.
+  enumeration per row. It reads `PrivateMemorySize64` and `HandleCount`, takes
+  parent PIDs from one `Win32_Process` CIM query, and reports zero for GDI and
+  USER objects because `Get-Process` has no equivalent property.
 - `Emit-CimSockets` walks `Get-NetTCPConnection` and `Get-NetUDPEndpoint`.
 
 Fallback rows use the same stream protocol, so nothing downstream needs a
@@ -70,7 +79,7 @@ The helper emits tab-separated lines, one snapshot at a time:
 
 ```
 BEGIN <tsMs> <cores>
-P <pid> <name> <cpuSeconds> <memBytes> <threads> <windowTitle> [<description> <company> <path>]
+P <pid> <name> <cpuSeconds> <memBytes> <threads> <windowTitle> [<description> <company> <path> [<privateBytes> <handles> <gdi> <user> <ppid>]]
 I <path> <base64Png>
 L <proto> <address> <port> <state> <pid>
 M <processSource> <socketSource>
@@ -82,7 +91,9 @@ END <tsMs>
 `cpuSeconds` is cumulative CPU time, which the UI converts to a percentage.
 The Windows scanner appends the executable's file description, company name and
 path; the POSIX scanner leaves those fields empty, and the UI falls back to its
-name-based descriptions.
+name-based descriptions. Windows P rows also append `privateBytes`,
+`handles`, `gdi`, `user` and `ppid` after the path; `scanner.js` turns missing
+fields into zero so POSIX rows and older streams still parse.
 
 `I` carries the file icon of a windowed process's executable as a base64 PNG.
 The Windows scanner sends one per path, once per run, using
@@ -117,6 +128,43 @@ powershell -NoProfile -ExecutionPolicy Bypass -File resources/native/scanner.ps1
 # macOS / Linux
 sh resources/native/scanner.sh 2000
 ```
+
+## Memory profile
+
+The Profile tab (Windows only) records four series for one target: private
+bytes, handles, GDI objects and USER objects. Targets are an individual process
+chosen with right-click → `Profile <name> memory` in Processes, a process group
+chosen with right-click → `Profile <name> group`, or Doremon's own process tree
+from `Profile Doremon`. A group target sums every current process with the same
+name as the group row, so the header reads `<name> group · N processes` and new
+or exited instances join or leave the totals on the next sample. The tree
+starts at `NL_PID` and adds every process whose `ppid` chain reaches it, which
+covers the app, the scanner helper and WebView2 children. Only one profile
+exists at a time; a new target stops the current run and clears its samples.
+
+Capture is wall-clock based. Duration is 1–1440 minutes (default 10); `1 day`
+sets 1440 and disables the field until unchecked. Runs of up to 60 minutes take
+one sample per snapshot; longer runs take one point per minute so a 24-hour run
+holds at most 1440 points per metric. While monitoring is paused the scanner is
+stopped, so no samples arrive, but time still passes; the resulting gap breaks
+the graph line. Resuming continues capture if time remains. Hiding the window
+does not stop capture because the page keeps running.
+
+Stop freezes the graph, Clear removes the samples and returns to Ready, and
+Start begins a new run with empty samples. When the duration ends the status
+reads `Complete`; if the target process disappears, or no instance of a group
+target remains, it reads `Process ended` and the graph stays visible. Samples
+and target live only in memory, so a restart clears them. Protected processes
+that deny the limited query handle report zero values. GDI/USER counts are zero
+on the PowerShell fallback path. The four cards use the alert chart's line
+helpers and styling with a taller 68px plot; dates are added to the time labels
+and tooltips for long runs or those that cross midnight. The
+`PROFILE_METRICS` table, `sampleProfile`, `renderProfile` and `wireProfileUi`
+in `app.js` carry the rules. Context-menu support is in `procsBody` handlers;
+process and group rows are focusable so the `ContextMenu` key and Shift+F10 can
+open the same menu. Group rows carry `data-name`, individual rows carry
+`data-pid`. The Profile tab is hidden on POSIX, and a saved `profile` tab falls
+back to Ports at start-up.
 
 ## Hidden window and the bridge watchdog
 

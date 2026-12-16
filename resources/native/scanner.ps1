@@ -1,7 +1,7 @@
 # Doremon Windows scanner.
 # Streams one snapshot per interval to stdout as tab-separated lines:
 #   BEGIN <tsMs> <cores>
-#   P <pid> <name> <cpuSeconds> <memBytes> <threads> <windowTitle> <description> <company> <path>
+#   P <pid> <name> <cpuSeconds> <memBytes> <threads> <windowTitle> <description> <company> <path> [<privateBytes> <handles> <gdi> <user> <ppid>]
 #   L <proto> <address> <port> <state> <pid>
 #   M <processSource> <socketSource>
 #   A <0|1>
@@ -321,6 +321,18 @@ public static class DoremonProcesses {
   static extern bool QueryFullProcessImageName(IntPtr handle, int flags, StringBuilder text, ref int size);
   [DllImport("kernel32.dll", SetLastError = true)]
   static extern bool CloseHandle(IntPtr handle);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool GetProcessHandleCount(IntPtr handle, out uint count);
+  [DllImport("user32.dll", SetLastError = true)]
+  static extern uint GetGuiResources(IntPtr handle, uint flags);
+  [DllImport("psapi.dll", SetLastError = true)]
+  static extern bool GetProcessMemoryInfo(IntPtr handle, out PROCESS_MEMORY_COUNTERS_EX counters, uint size);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint pid);
+  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "Process32FirstW", ExactSpelling = true)]
+  static extern bool Process32First(IntPtr snapshot, ref PROCESSENTRY32 entry);
+  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "Process32NextW", ExactSpelling = true)]
+  static extern bool Process32Next(IntPtr snapshot, ref PROCESSENTRY32 entry);
   [DllImport("user32.dll")]
   static extern bool EnumWindows(WindowProc callback, IntPtr param);
   [DllImport("user32.dll")]
@@ -334,11 +346,59 @@ public static class DoremonProcesses {
 
   delegate bool WindowProc(IntPtr window, IntPtr param);
 
+  [StructLayout(LayoutKind.Sequential)]
+  struct PROCESS_MEMORY_COUNTERS_EX {
+    public uint cb;
+    public uint PageFaultCount;
+    public UIntPtr PeakWorkingSetSize;
+    public UIntPtr WorkingSetSize;
+    public UIntPtr QuotaPeakPagedPoolUsage;
+    public UIntPtr QuotaPagedPoolUsage;
+    public UIntPtr QuotaPeakNonPagedPoolUsage;
+    public UIntPtr QuotaNonPagedPoolUsage;
+    public UIntPtr PagefileUsage;
+    public UIntPtr PeakPagefileUsage;
+    public UIntPtr PrivateUsage;
+  }
+
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  struct PROCESSENTRY32 {
+    public uint dwSize;
+    public uint cntUsage;
+    public uint th32ProcessID;
+    public IntPtr th32DefaultHeapID;
+    public uint th32ModuleID;
+    public uint cntThreads;
+    public uint th32ParentProcessID;
+    public int pcPriClassBase;
+    public uint dwFlags;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+    public string szExeFile;
+  }
+
   struct ProcessRow {
     public int Pid;
     public string Name;
     public long Memory;
     public int Threads;
+  }
+
+  // Parent PIDs come from one toolhelp snapshot per pass. The process tree view
+  // uses them to find Doremon's own children (WebView2 and helpers).
+  static Dictionary<int, int> ParentPids() {
+    var parents = new Dictionary<int, int>();
+    IntPtr snapshot = CreateToolhelp32Snapshot(0x2, 0);
+    if (snapshot == IntPtr.Zero || snapshot == new IntPtr(-1)) { return parents; }
+    try {
+      var entry = new PROCESSENTRY32();
+      entry.dwSize = (uint)Marshal.SizeOf(typeof(PROCESSENTRY32));
+      if (Process32First(snapshot, ref entry)) {
+        do {
+          parents[(int)entry.th32ProcessID] = (int)entry.th32ParentProcessID;
+        } while (Process32Next(snapshot, ref entry));
+      }
+    } finally { CloseHandle(snapshot); }
+    return parents;
   }
 
   static readonly Dictionary<string, string[]> versions = new Dictionary<string, string[]>();
@@ -391,6 +451,7 @@ public static class DoremonProcesses {
 
   public static string[] Query() {
     Dictionary<int, string> titles = WindowTitles();
+    Dictionary<int, int> parents = ParentPids();
 
     // Names, PIDs and working sets come from the process list: OpenProcess is
     // denied for protected processes, but this property still reads them.
@@ -412,14 +473,29 @@ public static class DoremonProcesses {
       int pid = entry.Pid;
       double cpu = 0;
       long memory = entry.Memory;
+      long privateBytes = 0;
+      uint handleCount = 0;
+      uint gdiObjects = 0;
+      uint userObjects = 0;
+      int parentPid = 0;
+      parents.TryGetValue(pid, out parentPid);
       string path = "";
       IntPtr handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
       if (handle != IntPtr.Zero) {
         try {
-          long creation, exit, kernel, user;
-          if (GetProcessTimes(handle, out creation, out exit, out kernel, out user)) {
-            cpu = Math.Round((kernel + user) / 10000000.0, 3);
+          long creation, exit, kernelTime, userTime;
+          if (GetProcessTimes(handle, out creation, out exit, out kernelTime, out userTime)) {
+            cpu = Math.Round((kernelTime + userTime) / 10000000.0, 3);
           }
+          PROCESS_MEMORY_COUNTERS_EX counters;
+          counters.cb = (uint)Marshal.SizeOf(typeof(PROCESS_MEMORY_COUNTERS_EX));
+          if (GetProcessMemoryInfo(handle, out counters, counters.cb)) {
+            try { privateBytes = (long)counters.PrivateUsage.ToUInt64(); } catch { }
+          }
+          uint count;
+          if (GetProcessHandleCount(handle, out count)) { handleCount = count; }
+          gdiObjects = GetGuiResources(handle, 0);
+          userObjects = GetGuiResources(handle, 1);
           int size = pathText.Capacity;
           pathText.Length = 0;
           if (QueryFullProcessImageName(handle, 0, pathText, ref size)) { path = pathText.ToString(0, size); }
@@ -432,7 +508,12 @@ public static class DoremonProcesses {
       rows.Add("P\t" + pid.ToString(CultureInfo.InvariantCulture) + "\t" + entry.Name + "\t" +
         cpu.ToString(CultureInfo.InvariantCulture) + "\t" + memory.ToString(CultureInfo.InvariantCulture) + "\t" +
         entry.Threads.ToString(CultureInfo.InvariantCulture) + "\t" + Title(title) + "\t" +
-        details[0] + "\t" + details[1] + "\t" + details[2]);
+        details[0] + "\t" + details[1] + "\t" + details[2] + "\t" +
+        privateBytes.ToString(CultureInfo.InvariantCulture) + "\t" +
+        handleCount.ToString(CultureInfo.InvariantCulture) + "\t" +
+        gdiObjects.ToString(CultureInfo.InvariantCulture) + "\t" +
+        userObjects.ToString(CultureInfo.InvariantCulture) + "\t" +
+        parentPid.ToString(CultureInfo.InvariantCulture));
     }
     return rows.ToArray();
   }
@@ -562,6 +643,12 @@ function Send-NativeAppIcons([string[]]$rows) {
 # a handle open for CPU and the image path, and a window enumeration for the
 # title.
 function Emit-PsProcesses {
+  $parents = @{}
+  try {
+    foreach ($cim in @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId -ErrorAction SilentlyContinue)) {
+      $parents[[int]$cim.ProcessId] = [int]$cim.ParentProcessId
+    }
+  } catch { }
   foreach ($p in @(Get-Process -ErrorAction SilentlyContinue)) {
     $cpu = 0.0
     $mem = 0.0
@@ -577,8 +664,17 @@ function Emit-PsProcesses {
       }
     } catch { }
 
+    $private = 0.0
+    $handles = 0
+    try {
+      if ($null -ne $p.PrivateMemorySize64) { $private = [double]$p.PrivateMemorySize64 }
+      if ($null -ne $p.HandleCount) { $handles = [int]$p.HandleCount }
+    } catch { }
+    $parentPid = 0
+    if ($parents.ContainsKey([int]$p.Id)) { $parentPid = [int]$parents[[int]$p.Id] }
+
     $details = Get-DoremonProcessDetails $p.Id
-    Emit "P`t$($p.Id)`t$($p.ProcessName)`t$cpu`t$mem`t$threads`t$title`t$($details.description)`t$($details.company)`t$($details.path)"
+    Emit "P`t$($p.Id)`t$($p.ProcessName)`t$cpu`t$mem`t$threads`t$title`t$($details.description)`t$($details.company)`t$($details.path)`t$private`t$handles`t0`t0`t$parentPid"
     if (-not [string]::IsNullOrEmpty($title) -and -not [string]::IsNullOrEmpty($details.path)) {
       Send-AppIcon $details.path
     }

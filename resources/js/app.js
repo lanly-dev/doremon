@@ -137,6 +137,18 @@
     alerts: [],
     // Group key of the alert whose count graph is open; one at a time.
     openAlert: null,
+    // Memory profile: one target at a time, samples kept for the session only.
+    profile: {
+      target: null,
+      running: false,
+      status: 'ready',
+      durationMin: 10,
+      savedMinutes: 10,
+      oneDay: false,
+      endsAt: 0,
+      nextSampleAt: 0,
+      samples: [],
+    },
     unreadAlerts: 0,
     // The native window's visibility. WebView2 reports the page as visible even
     // while the window sits in the tray, so alert read state uses this instead.
@@ -360,6 +372,8 @@
     state.lastSnapshotAt = Date.now();
     state.snapshotSources = snapshot.sources || null;
 
+    sampleProfile(Date.now());
+
     // The scanner reads Doremon's Run entry and the Task Manager approval
     // switch on every snapshot, so the tray tick follows a change made outside
     // the app. POSIX snapshots carry no autostart field.
@@ -383,6 +397,7 @@
     }
 
     render();
+    if (state.tab === 'profile' && !state.profile.running) updateProfileTargetLabel();
   }
 
   function recordEvents(records, kind, ts) {
@@ -449,6 +464,10 @@
     const panel = document.querySelector('.panel.is-active');
     const out = $('statusRows');
     if (!panel || !out) return;
+    if (panel.id === 'panel-profile') {
+      out.textContent = '';
+      return;
+    }
     const body = panel.querySelector('tbody');
     const rows = body ? body.querySelectorAll('tr').length : panel.querySelectorAll('ul > li').length;
     const stored = Number(panel.dataset.rowTotal);
@@ -930,7 +949,7 @@
     const hot = (proc.cpuPct || 0) >= 25 ? ' cpu-hot' : '';
     const suspended = state.suspended.has(proc.pid);
     return (
-      '<tr class="' + (selected + (child ? ' is-child' : '')).trim() + '" data-pid="' + proc.pid + '">' +
+      '<tr class="' + (selected + (child ? ' is-child' : '')).trim() + '" data-pid="' + proc.pid + '" tabindex="0">' +
       '<td><div class="proc-cell"><span class="proc-name">' + escapeHtml(proc.name) + '</span>' +
       (suspended ? '<span class="badge suspended">suspended</span>' : '') + '</div></td>' +
       '<td class="num pid-cell">' + escapeHtml(proc.pid) + '</td>' +
@@ -957,7 +976,7 @@
     const over = state.groupLimit > 0 && group.count > state.groupLimit;
     const meta = groupMeta(group);
     return (
-      '<tr class="group-row" data-group="' + escapeHtml(key) + '" title="' +
+      '<tr class="group-row" data-group="' + escapeHtml(key) + '" data-name="' + escapeHtml(group.name) + '" tabindex="0" title="' +
       (collapsed ? 'Show' : 'Hide') + ' the ' + group.count + ' processes in this group">' +
       '<td><div class="proc-cell group-cell">' +
       '<div class="group-head">' +
@@ -1232,16 +1251,25 @@
   const CHART_HEIGHT = 44;
   const CHART_PAD = 3;
 
-  // The y axis fits the samples, not the limit: a run of 90–100 instances uses
-  // the full height instead of a flat line near the top of a scale that also
-  // holds the limit. A flat run gets a half-unit margin so it sits in the
-  // middle. The limit line is drawn only when it falls inside this range.
-  function chartGeometry(samples) {
-    const counts = samples.map((sample) => sample.c);
+  // Shared line-graph helpers for the alert count chart and the four profile
+  // cards. The y axis fits the samples and a flat run gets a half-unit margin
+  // so it sits in the middle. `valueOf` reads the metric from a sample.
+  function lineGeometry(samples, valueOf) {
+    let min = Infinity;
+    let max = -Infinity;
+    let last = 0;
+    for (const sample of samples) {
+      const value = Number(valueOf(sample)) || 0;
+      if (value < min) min = value;
+      if (value > max) max = value;
+      last = value;
+    }
+    if (!Number.isFinite(min) || !Number.isFinite(max)) {
+      min = 0;
+      max = 0;
+    }
     const t0 = samples[0].t;
     const t1 = samples[samples.length - 1].t;
-    const min = Math.min(...counts);
-    const max = Math.max(...counts);
     let low = min;
     let high = max;
     if (high - low < 1) {
@@ -1257,14 +1285,27 @@
       range: Math.max(1, high - low),
       min,
       max,
+      last,
+      single: samples.length < 2,
     };
   }
 
-  function chartPoint(geometry, sample) {
+  function linePoint(geometry, sample, value, width, height) {
+    const pointValue = Number(value) || 0;
     return {
-      x: CHART_PAD + ((sample.t - geometry.t0) / geometry.span) * (CHART_WIDTH - CHART_PAD * 2),
-      y: CHART_HEIGHT - CHART_PAD - ((sample.c - geometry.low) / geometry.range) * (CHART_HEIGHT - CHART_PAD * 2),
+      x: geometry.single
+        ? width / 2
+        : CHART_PAD + ((sample.t - geometry.t0) / geometry.span) * (width - CHART_PAD * 2),
+      y: height - CHART_PAD - ((pointValue - geometry.low) / geometry.range) * (height - CHART_PAD * 2),
     };
+  }
+
+  function chartGeometry(samples) {
+    return lineGeometry(samples, (sample) => sample.c);
+  }
+
+  function chartPoint(geometry, sample) {
+    return linePoint(geometry, sample, sample.c, CHART_WIDTH, CHART_HEIGHT);
   }
 
   function alertChartHtml(alert) {
@@ -1381,6 +1422,559 @@
     const digits = useGb ? 2 : 1;
     const text = (value) => (value / unit).toFixed(digits);
     return text(low) + '–' + text(high) + (useGb ? ' GB' : ' MB');
+  }
+
+  /* ---------------------------------------------------------------- profile */
+
+  // Four metrics for one process or Doremon's own process tree. Samples stay
+  // in memory for the session; a restart clears any running profile.
+  const PROFILE_METRICS = [
+    { key: 'privateBytes', label: 'Private memory' },
+    { key: 'handles', label: 'Handles' },
+    { key: 'gdi', label: 'GDI objects' },
+    { key: 'user', label: 'USER objects' },
+  ];
+  const PROFILE_LONG_RUN_MIN = 60;
+  const PROFILE_LONG_INTERVAL_MS = 60000;
+  const PROFILE_MAX_MINUTES = 1440;
+  const PROFILE_CHART_WIDTH = 300;
+  const PROFILE_CHART_HEIGHT = 68;
+  let profileHover = null;
+  let processMenuTarget = null;
+
+  function fmtCount(value) {
+    return Math.round(Number(value) || 0).toLocaleString('en-US');
+  }
+
+  function fmtProfileValue(key, value) {
+    return key === 'privateBytes' ? fmtBytes(value) : fmtCount(value);
+  }
+
+  function fmtProfileTime(ts, withDate, withSeconds) {
+    const d = new Date(ts);
+    const date = withDate ? (d.getMonth() + 1) + '/' + d.getDate() + ' ' : '';
+    if (withSeconds) return date + fmtClock(ts);
+    return date + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  }
+
+  // Under an hour: m:ss, as in 9:41. From an hour: h:mm:ss so a 60-minute run
+  // does not read as one minute.
+  function fmtRemaining(ms) {
+    const total = Math.max(0, Math.ceil(ms / 1000));
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    const seconds = total % 60;
+    if (hours > 0) return hours + ':' + String(minutes).padStart(2, '0') + ':' + String(seconds).padStart(2, '0');
+    return minutes + ':' + String(seconds).padStart(2, '0');
+  }
+
+  function profileTargetProcesses() {
+    const target = state.profile.target;
+    if (!target) return { present: false, members: [] };
+    if (target.kind === 'process') {
+      const proc = state.processes.find((item) => item.pid === target.pid);
+      return { present: Boolean(proc), members: proc ? [proc] : [] };
+    }
+    if (target.kind === 'group') {
+      const members = state.processes.filter((item) => item.name === target.name);
+      return { present: members.length > 0, members };
+    }
+    const root = Number(typeof NL_PID !== 'undefined' ? NL_PID : 0);
+    if (!root) return { present: false, members: [] };
+    if (!state.processes.some((item) => item.pid === root)) return { present: false, members: [] };
+    const ids = new Set([root]);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const proc of state.processes) {
+        if (ids.has(proc.pid)) continue;
+        if (ids.has(Number(proc.ppid))) {
+          ids.add(proc.pid);
+          changed = true;
+        }
+      }
+    }
+    return { present: true, members: state.processes.filter((proc) => ids.has(proc.pid)) };
+  }
+
+  function profileTargetLabel() {
+    const target = state.profile.target;
+    if (!target) return 'No target selected';
+    if (target.kind === 'group') {
+      const count = profileTargetProcesses().members.length;
+      return target.name + ' group · ' + count + (count === 1 ? ' process' : ' processes');
+    }
+    if (target.kind === 'tree') {
+      const count = profileTargetProcesses().members.length;
+      return 'Doremon process tree · ' + count + (count === 1 ? ' process' : ' processes');
+    }
+    const proc = state.processes.find((item) => item.pid === target.pid);
+    return (proc ? proc.name : target.name) + ' · PID ' + target.pid;
+  }
+
+  function stopProfile(status) {
+    const profile = state.profile;
+    profile.running = false;
+    profile.status = status;
+    profile.endsAt = 0;
+    profile.nextSampleAt = 0;
+    renderProfile();
+  }
+
+  function startProfile() {
+    const profile = state.profile;
+    if (!profile.target) return;
+    const now = Date.now();
+    profile.samples = [];
+    profile.running = true;
+    profile.endsAt = now + profile.durationMin * 60000;
+    profile.nextSampleAt = now;
+    profileHover = null;
+    renderProfile();
+  }
+
+  function toggleProfile() {
+    if (state.profile.running) stopProfile('stopped');
+    else startProfile();
+  }
+
+  function clearProfile() {
+    const profile = state.profile;
+    if (profile.running) return;
+    profile.samples = [];
+    profile.status = 'ready';
+    profile.endsAt = 0;
+    profile.nextSampleAt = 0;
+    profileHover = null;
+    renderProfile();
+  }
+
+  function setProfileTarget(target) {
+    const profile = state.profile;
+    const same =
+      profile.target &&
+      profile.target.kind === target.kind &&
+      (target.kind === 'tree' ||
+        (target.kind === 'process' && profile.target.pid === target.pid) ||
+        (target.kind === 'group' && profile.target.name === target.name));
+    if (same) {
+      renderProfile();
+      return;
+    }
+    profile.running = false;
+    profile.target = target;
+    profile.status = 'ready';
+    profile.endsAt = 0;
+    profile.nextSampleAt = 0;
+    profile.samples = [];
+    profileHover = null;
+    renderProfile();
+  }
+
+  // Capture follows the wall clock. Runs over 60 minutes take one point per
+  // minute; shorter runs take one point per snapshot. A pause stops snapshots,
+  // so time keeps running and the graph shows a gap when samples resume.
+  function sampleProfile(now) {
+    const profile = state.profile;
+    if (!profile.running) return;
+    if (now >= profile.endsAt) {
+      stopProfile('complete');
+      return;
+    }
+    const target = profileTargetProcesses();
+    if (!target.present) {
+      stopProfile('ended');
+      return;
+    }
+    const cadence = profile.durationMin > PROFILE_LONG_RUN_MIN ? PROFILE_LONG_INTERVAL_MS : 0;
+    if (cadence && now < profile.nextSampleAt) return;
+    const sums = { privateBytes: 0, handles: 0, gdi: 0, user: 0 };
+    for (const proc of target.members) {
+      sums.privateBytes += Number(proc.privateBytes) || 0;
+      sums.handles += Number(proc.handles) || 0;
+      sums.gdi += Number(proc.gdi) || 0;
+      sums.user += Number(proc.user) || 0;
+    }
+    profile.samples.push({ t: now, privateBytes: sums.privateBytes, handles: sums.handles, gdi: sums.gdi, user: sums.user });
+    if (cadence) {
+      while (profile.nextSampleAt <= now) profile.nextSampleAt += cadence;
+    }
+    if (state.tab === 'profile') renderProfile();
+  }
+
+  function tickProfile() {
+    const profile = state.profile;
+    if (!profile.running) return;
+    if (Date.now() >= profile.endsAt) {
+      stopProfile('complete');
+      return;
+    }
+    if (state.tab === 'profile') renderProfileStatus();
+  }
+
+  function profileGeometry(samples, key) {
+    return lineGeometry(samples, (sample) => sample[key]);
+  }
+
+  function profilePoint(geometry, key, sample) {
+    return linePoint(geometry, sample, sample[key], PROFILE_CHART_WIDTH, PROFILE_CHART_HEIGHT);
+  }
+
+  function profileUsesDates() {
+    const profile = state.profile;
+    if (profile.oneDay || profile.durationMin > PROFILE_LONG_RUN_MIN) return true;
+    const samples = profile.samples;
+    if (samples.length < 2) return false;
+    return new Date(samples[0].t).toDateString() !== new Date(samples[samples.length - 1].t).toDateString();
+  }
+
+  function profileGapLimit() {
+    return (state.profile.durationMin > PROFILE_LONG_RUN_MIN ? PROFILE_LONG_INTERVAL_MS : state.interval) * 3;
+  }
+
+  function profileChartSvg(samples, key, geometry, metric) {
+    let shape;
+    if (samples.length === 1) {
+      const flatY = profilePoint(geometry, key, samples[0]).y.toFixed(1);
+      shape =
+        '<line class="chart-line" x1="' + CHART_PAD + '" y1="' + flatY + '" x2="' + (PROFILE_CHART_WIDTH - CHART_PAD) + '" y2="' + flatY + '"></line>';
+    } else {
+      const gap = profileGapLimit();
+      const segments = [];
+      let current = [];
+      for (const sample of samples) {
+        if (current.length && sample.t - current[current.length - 1].t > gap) {
+          segments.push(current);
+          current = [];
+        }
+        current.push(sample);
+      }
+      if (current.length) segments.push(current);
+      shape = segments
+        .map((segment) => {
+          if (segment.length === 1) {
+            const point = profilePoint(geometry, key, segment[0]);
+            const x1 = Math.max(0, point.x - 2).toFixed(1);
+            const x2 = Math.min(PROFILE_CHART_WIDTH, point.x + 2).toFixed(1);
+            const y = point.y.toFixed(1);
+            return '<line class="chart-line" x1="' + x1 + '" y1="' + y + '" x2="' + x2 + '" y2="' + y + '"></line>';
+          }
+          const points = segment
+            .map((sample) => {
+              const point = profilePoint(geometry, key, sample);
+              return point.x.toFixed(1) + ',' + point.y.toFixed(1);
+            })
+            .join(' ');
+          return '<polyline class="chart-line" points="' + points + '"></polyline>';
+        })
+        .join('');
+    }
+    return (
+      '<svg viewBox="0 0 ' + PROFILE_CHART_WIDTH + ' ' + PROFILE_CHART_HEIGHT + '" preserveAspectRatio="none" role="img" aria-label="' +
+      escapeHtml(metric.label + ' over time') +
+      '">' +
+      shape +
+      '</svg>'
+    );
+  }
+
+  function profileCardHtml(metric) {
+    const samples = state.profile.samples;
+    const geometry = samples.length ? profileGeometry(samples, metric.key) : null;
+    const current = geometry ? fmtProfileValue(metric.key, geometry.last) : '—';
+    const peak = geometry ? fmtProfileValue(metric.key, geometry.max) : '—';
+    let visual;
+    let meta = '';
+    if (!geometry) {
+      visual = '<span class="profile-collecting">Collecting samples…</span>';
+    } else {
+      const withDate = profileUsesDates();
+      const range =
+        metric.key === 'privateBytes'
+          ? fmtMemoryRange(geometry.min, geometry.max)
+          : fmtCount(geometry.min) + '–' + fmtCount(geometry.max);
+      visual =
+        profileChartSvg(samples, metric.key, geometry, metric) +
+        '<span class="chart-dot hidden" aria-hidden="true"></span>' +
+        '<span class="chart-tip hidden" aria-hidden="true"></span>';
+      meta =
+        '<div class="profile-meta"><span>' +
+        escapeHtml(fmtProfileTime(geometry.t0, withDate)) +
+        '</span><span class="profile-range">' +
+        escapeHtml(range) +
+        '</span><span>' +
+        escapeHtml(fmtProfileTime(geometry.t1, withDate)) +
+        '</span></div>';
+    }
+    return (
+      '<article class="profile-card">' +
+      '<div class="profile-card-head"><span class="profile-metric">' +
+      escapeHtml(metric.label) +
+      '</span><span class="profile-current">' +
+      escapeHtml(current) +
+      '</span></div>' +
+      '<div class="profile-peak">peak ' +
+      escapeHtml(peak) +
+      '</div>' +
+      '<div class="profile-plot" data-profile-metric="' +
+      metric.key +
+      '">' +
+      visual +
+      '</div>' +
+      meta +
+      '</article>'
+    );
+  }
+
+  function renderProfileStatus() {
+    const profile = state.profile;
+    const toggle = $('profileToggle');
+    const duration = $('profileDuration');
+    const oneDay = $('profileOneDay');
+    const clear = $('profileClear');
+    const status = $('profileStatus');
+    if (!toggle || !duration || !oneDay || !clear || !status) return;
+    toggle.textContent = profile.running ? 'Stop' : 'Start';
+    toggle.disabled = !profile.target;
+    toggle.classList.toggle('danger', profile.running);
+    duration.disabled = profile.running || profile.oneDay;
+    oneDay.disabled = profile.running;
+    oneDay.checked = profile.oneDay;
+    if (document.activeElement !== duration) duration.value = String(profile.durationMin);
+    clear.disabled = profile.running || !profile.samples.length;
+    let text = '';
+    let stateClass = '';
+    if (!profile.target) {
+      text = '';
+    } else if (profile.running) {
+      text = 'Recording · ' + fmtRemaining(profile.endsAt - Date.now()) + ' left' + (state.paused ? ' · paused' : '');
+      stateClass = 'is-recording';
+    } else if (profile.status === 'complete') {
+      text = 'Complete';
+    } else if (profile.status === 'ended') {
+      text = 'Process ended';
+    } else if (profile.status === 'stopped') {
+      text = 'Stopped';
+    } else {
+      text = 'Ready';
+    }
+    status.textContent = text;
+    status.className = 'profile-status' + (stateClass ? ' ' + stateClass : '');
+    status.title = profile.durationMin > PROFILE_LONG_RUN_MIN ? 'One sample per minute' : 'One sample per snapshot';
+  }
+
+  function updateProfileTargetLabel() {
+    const targetEl = $('profileTarget');
+    if (targetEl) targetEl.textContent = profileTargetLabel();
+  }
+
+  function renderProfile() {
+    if (!$('profileTarget')) return;
+    const profile = state.profile;
+    const hasTarget = Boolean(profile.target);
+    updateProfileTargetLabel();
+    const tree = hasTarget && profile.target.kind === 'tree';
+    const doremonBtn = $('profileDoremonBtn');
+    doremonBtn.disabled = tree;
+    doremonBtn.title = tree ? 'Doremon process tree is already selected' : "Profile Doremon's own process tree";
+    $('profileEmpty').classList.toggle('hidden', hasTarget);
+    $('profileControls').classList.toggle('hidden', !hasTarget);
+    $('profileCards').classList.toggle('hidden', !hasTarget);
+    if (!hasTarget) {
+      $('profileCards').innerHTML = '';
+      renderProfileStatus();
+      return;
+    }
+    renderProfileStatus();
+    $('profileCards').innerHTML = PROFILE_METRICS.map(profileCardHtml).join('');
+    if (profileHover) {
+      const plot = $('profileCards').querySelector('.profile-plot[data-profile-metric="' + profileHover.metric + '"]');
+      if (plot) showProfilePoint(plot, profileHover.clientX);
+      else profileHover = null;
+    }
+  }
+
+  function showProfilePoint(plot, clientX) {
+    const key = plot.dataset.profileMetric;
+    const metric = PROFILE_METRICS.find((item) => item.key === key);
+    const samples = state.profile.samples;
+    if (!metric || !samples.length) return;
+    const box = plot.getBoundingClientRect();
+    if (!box.width) return;
+    const fraction = Math.min(1, Math.max(0, (clientX - box.left) / box.width));
+    const geometry = profileGeometry(samples, key);
+    const target = geometry.t0 + fraction * (geometry.t1 - geometry.t0);
+    let nearest = samples[0];
+    for (const sample of samples) {
+      if (Math.abs(sample.t - target) < Math.abs(nearest.t - target)) nearest = sample;
+    }
+    const point = profilePoint(geometry, key, nearest);
+    const percentX = (point.x / PROFILE_CHART_WIDTH) * 100;
+    const percentY = (point.y / PROFILE_CHART_HEIGHT) * 100;
+    const dot = plot.querySelector('.chart-dot');
+    const tip = plot.querySelector('.chart-tip');
+    if (!dot || !tip) return;
+    dot.style.left = percentX + '%';
+    dot.style.top = percentY + '%';
+    dot.classList.remove('hidden');
+    tip.textContent = fmtProfileValue(key, nearest[key]) + ' · ' + fmtProfileTime(nearest.t, profileUsesDates(), true);
+    tip.classList.remove('hidden');
+    const half = tip.offsetWidth / 2;
+    const center = (point.x / PROFILE_CHART_WIDTH) * box.width;
+    const minX = Math.min(half + 2, box.width / 2);
+    const maxX = Math.max(box.width - half - 2, box.width / 2);
+    tip.style.left = Math.min(maxX, Math.max(minX, center)) + 'px';
+    if (percentY < 50) {
+      tip.style.top = 'auto';
+      tip.style.bottom = '0';
+    } else {
+      tip.style.top = '0';
+      tip.style.bottom = 'auto';
+    }
+    profileHover = { metric: key, clientX };
+  }
+
+  function hideProfileHover() {
+    profileHover = null;
+    const cards = $('profileCards');
+    if (!cards) return;
+    cards.querySelectorAll('.chart-dot:not(.hidden), .chart-tip:not(.hidden)').forEach((node) => node.classList.add('hidden'));
+  }
+
+  function profileTargetFromRow(row) {
+    if (!row) return null;
+    if (row.dataset.group) return row.dataset.name ? { kind: 'group', name: row.dataset.name } : null;
+    const pid = Number(row.dataset.pid);
+    return pid > 0 ? { kind: 'process', pid } : null;
+  }
+
+  function openProcessMenu(target, clientX, clientY) {
+    if (!isWindows() || !target) return;
+    let label = '';
+    let resolved;
+    if (target.kind === 'group') {
+      if (!target.name || !state.processes.some((item) => item.name === target.name)) return;
+      resolved = { kind: 'group', name: target.name };
+      label = 'Profile ' + target.name + ' group';
+    } else if (target.kind === 'process') {
+      const proc = state.processes.find((item) => item.pid === target.pid);
+      if (!proc) return;
+      resolved = { kind: 'process', pid: proc.pid };
+      label = 'Profile ' + proc.name + ' memory';
+    } else {
+      return;
+    }
+    processMenuTarget = resolved;
+    const menu = $('processMenu');
+    const item = $('profileMenuItem');
+    item.textContent = label;
+    item.title = label;
+    menu.classList.remove('hidden');
+    const box = menu.getBoundingClientRect();
+    const maxX = Math.max(4, window.innerWidth - box.width - 4);
+    const maxY = Math.max(4, window.innerHeight - box.height - 4);
+    menu.style.left = Math.min(Math.max(4, clientX), maxX) + 'px';
+    menu.style.top = Math.min(Math.max(4, clientY), maxY) + 'px';
+    item.focus({ preventScroll: true });
+  }
+
+  function hideProcessMenu() {
+    const menu = $('processMenu');
+    if (!menu) return;
+    if (!menu.classList.contains('hidden')) menu.classList.add('hidden');
+    processMenuTarget = null;
+  }
+
+  function openProfileForTarget(target) {
+    if (!target) return;
+    if (target.kind === 'process') {
+      const proc = state.processes.find((item) => item.pid === target.pid);
+      if (!proc) return;
+      setProfileTarget({ kind: 'process', pid: proc.pid, name: proc.name });
+    } else if (target.kind === 'group') {
+      if (!target.name) return;
+      setProfileTarget({ kind: 'group', name: target.name });
+    } else {
+      return;
+    }
+    setActiveTab('profile');
+  }
+
+  function wireProfileUi() {
+    $('profileToggle').addEventListener('click', toggleProfile);
+    $('profileClear').addEventListener('click', clearProfile);
+    $('profileDoremonBtn').addEventListener('click', () => setProfileTarget({ kind: 'tree' }));
+
+    $('profileDuration').addEventListener('change', (event) => {
+      const parsed = Math.round(Number(event.target.value));
+      const value = Number.isFinite(parsed)
+        ? Math.max(1, Math.min(PROFILE_MAX_MINUTES, parsed))
+        : state.profile.durationMin;
+      state.profile.durationMin = value;
+      event.target.value = String(value);
+      renderProfileStatus();
+    });
+
+    $('profileOneDay').addEventListener('change', (event) => {
+      const profile = state.profile;
+      if (event.target.checked) {
+        profile.savedMinutes = profile.durationMin;
+        profile.oneDay = true;
+        profile.durationMin = PROFILE_MAX_MINUTES;
+      } else {
+        profile.oneDay = false;
+        profile.durationMin = profile.savedMinutes || 10;
+      }
+      renderProfileStatus();
+    });
+
+    $('profileCards').addEventListener('mousemove', (event) => {
+      const plot = event.target.closest('.profile-plot');
+      if (plot && state.profile.samples.length) showProfilePoint(plot, event.clientX);
+      else hideProfileHover();
+    });
+    $('profileCards').addEventListener('mouseleave', hideProfileHover);
+
+    $('procsBody').addEventListener('contextmenu', (event) => {
+      if (!isWindows()) return;
+      const row = event.target.closest('tr');
+      if (!row) return;
+      event.preventDefault();
+      const target = profileTargetFromRow(row);
+      if (target) openProcessMenu(target, event.clientX, event.clientY);
+      else hideProcessMenu();
+    });
+
+    $('procsBody').addEventListener('keydown', (event) => {
+      if (!isWindows()) return;
+      const contextKey = event.key === 'ContextMenu' || event.key === 'Apps' || (event.shiftKey && event.key === 'F10');
+      if (!contextKey) return;
+      const row = event.target.closest('tr[data-pid], tr[data-group]');
+      if (!row) return;
+      event.preventDefault();
+      const target = profileTargetFromRow(row);
+      if (!target) return;
+      const rect = row.getBoundingClientRect();
+      openProcessMenu(target, rect.left + 48, Math.min(window.innerHeight - 44, rect.bottom));
+    });
+
+    $('profileMenuItem').addEventListener('click', () => {
+      const target = processMenuTarget;
+      hideProcessMenu();
+      if (target) openProfileForTarget(target);
+    });
+
+    document.addEventListener('click', (event) => {
+      const menu = $('processMenu');
+      if (menu && !menu.contains(event.target)) hideProcessMenu();
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') hideProcessMenu();
+    });
+    window.addEventListener('blur', hideProcessMenu);
+    window.addEventListener('resize', hideProcessMenu);
+    const wrap = $('procsBody').closest('.table-wrap');
+    if (wrap) wrap.addEventListener('scroll', hideProcessMenu, true);
   }
 
   // Memory is the group's total across its processes. The source is the
@@ -1602,6 +2196,7 @@
     document.querySelectorAll('.tab').forEach((button) => button.classList.toggle('is-active', button.dataset.tab === tab));
     document.querySelectorAll('.panel').forEach((panel) => panel.classList.toggle('is-active', panel.id === 'panel-' + tab));
     if (tab === 'alerts') markAlertsRead();
+    if (tab === 'profile') renderProfile();
     savePrefs();
     updateRowCount();
   }
@@ -1778,6 +2373,7 @@
       stopAutostartPoll();
       Scanner.start(state.interval);
     }
+    renderProfileStatus();
     updateTray();
   }
 
@@ -1943,6 +2539,7 @@
 
   function tick() {
     renderHealth();
+    tickProfile();
     if (state.scanner.state === 'running' && state.lastSnapshotAt) {
       $('statusScanner').textContent = 'Monitoring · every ' + state.interval / 1000 + 's';
     }
@@ -2005,7 +2602,7 @@
       if ([1000, 2000, 5000].includes(prefs.interval)) state.interval = prefs.interval;
       if (typeof prefs.showAllSockets === 'boolean') state.showAllSockets = prefs.showAllSockets;
       if (typeof prefs.hideUdp === 'boolean') state.hideUdp = prefs.hideUdp;
-      if (['ports', 'processes', 'apps', 'activity', 'alerts'].includes(prefs.tab)) state.tab = prefs.tab;
+      if (['ports', 'processes', 'apps', 'activity', 'alerts', 'profile'].includes(prefs.tab)) state.tab = prefs.tab;
       if (typeof prefs.pinOnly === 'boolean') state.pinOnly = prefs.pinOnly;
       if (typeof prefs.unknownOnly === 'boolean') state.unknownOnly = prefs.unknownOnly;
       if (['all', 'apps', 'background', 'windows'].includes(prefs.procCategory)) state.procCategory = prefs.procCategory;
@@ -2396,6 +2993,8 @@
     });
     window.addEventListener('beforeunload', flushPrefs);
 
+    wireProfileUi();
+
     $('retryBtn').addEventListener('click', () => {
       hideError();
       startScanner();
@@ -2631,6 +3230,11 @@
     $('unknownOnly').checked = state.unknownOnly;
     $('procCategory').value = state.procCategory;
     $('groupLimit').value = String(state.groupLimit);
+    if (!isWindows()) {
+      const profileTab = document.querySelector('.tab[data-tab="profile"]');
+      if (profileTab) profileTab.classList.add('hidden');
+      if (state.tab === 'profile') state.tab = 'ports';
+    }
     setActiveTab(state.tab);
     renderAlerts();
     updateRowCount();

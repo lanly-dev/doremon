@@ -45,6 +45,12 @@ the decisions behind them live in [`docs/`](docs/README.md).
   stops listening, even while the window is hidden.
 - **Process actions** — suspend, resume or kill a process after a confirmation;
   Doremon refuses to act on itself or on `System`/`Idle`.
+- **Memory profile** — right-click a process row and choose
+  `Profile <name> memory`, or a group row and choose `Profile <name> group` to
+  add up every process with that name. Use `Profile Doremon` for Doremon's own
+  process tree. The four graphs show private memory, handles, GDI objects and
+  USER objects for 1–1440 minutes or a day; runs over an hour sample once a
+  minute.
 - **Tray and single instance** — the tray menu opens the window, pauses
   monitoring, toggles autostart or quits. A second launch brings the running
   window back instead of starting a second monitor.
@@ -116,6 +122,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File resources\native\notify.ps1 
 | `☆` / `★` | Pin or unpin a port for open/close alerts |
 | `Pinned` / `Unknown` toggles | Show only pinned ports / publisher-less groups |
 | `Suspend` / `Resume` / `Kill` | Freeze, continue or terminate a process |
+| Right-click a process or group row → `Profile <name> memory` / `group` | Open Profile for that process or group; `Profile Doremon` targets Doremon's own tree |
+| Profile `Start` / `Stop` / `1 day` | Record the four graphs for the chosen duration; `1 day` sets 1440 and locks the field |
 | `All sockets` | Include established TCP connections, not just listeners |
 | Close the window | Hide it; monitoring continues in the tray |
 
@@ -176,6 +184,9 @@ resources/icons/           # app + tray icons
 - The `Show` split is a guess. A Microsoft tool outside the Windows folder
   counts as background, and a protected third-party process with no path
   counts as Windows.
+- Profiles are Windows-only and live in memory; a restart clears them. An
+  unreadable protected process reports zero values, and the fallback scanner
+  reports zero GDI/USER objects.
 
 ## Ideas for later
 
@@ -187,7 +198,5 @@ resources/icons/           # app + tray icons
   graph, so a busy connection can be tied to the process using it.
 - A CPU and GPU use graph over time, per process or for the whole machine, to
   show sustained load instead of one snapshot value.
-- A memory profile (private bytes, handles, GDI/USER objects) that can also watch
-  Doremon's own process tree.
 - A tray submenu for pinned ports and a shortcut to suspend the top CPU user.
 - Pinning `@neutralinojs/neu` and the Neutralino binaries to fixed versions.
