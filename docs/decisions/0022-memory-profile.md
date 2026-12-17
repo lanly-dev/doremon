@@ -1,7 +1,7 @@
 # 0022 Memory profile view
 
 - Date: 2026-12-16
-- Status: accepted; the group-row and menu-label rules are superseded by 0023; the Doremon tree target is superseded by 0025
+- Status: accepted; the group-row and menu-label rules are superseded by 0023; the Doremon tree target is superseded by 0025; the Profile tab label is renamed to Profiling by 0026
 
 ## Context
 

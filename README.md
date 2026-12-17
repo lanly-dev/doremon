@@ -122,8 +122,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File resources\native\notify.ps1 
 | `☆` / `★` | Pin or unpin a port for open/close alerts |
 | `Pinned` / `Unknown` toggles | Show only pinned ports / publisher-less groups |
 | `Suspend` / `Resume` / `Kill` | Freeze, continue or terminate a process |
-| Right-click a process or group row → `Profile <name> memory` / `group` | Open Profile for that process or group |
-| Profile `Start` / `Stop` / `Clear` | Record the four graphs for the chosen Duration; `1 day` sets 1440 and locks the field; `Clear` removes the samples |
+| Right-click a process or group row → `Profile <name> memory` / `group` | Open the Profiling tab for that process or group |
+| Profiling `Start` / `Stop` / `Clear` | Record the four graphs for the chosen Duration; `1 day` sets 1440 and locks the field; `Clear` removes the samples |
 | `All sockets` | Include established TCP connections, not just listeners |
 | Close the window | Hide it; monitoring continues in the tray |
 

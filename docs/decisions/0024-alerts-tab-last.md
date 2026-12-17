@@ -1,7 +1,7 @@
 # 0024 Alerts tab at the end of the tab row
 
 - Date: 2026-12-16
-- Status: accepted
+- Status: accepted; the Profile tab label is renamed to Profiling by 0026
 
 ## Context
 

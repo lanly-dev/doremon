@@ -128,7 +128,7 @@ sh resources/native/scanner.sh 2000
 
 ## Memory profile
 
-The Profile tab (Windows only) records four series for one target: private
+The Profiling tab (Windows only) records four series for one target: private
 bytes, handles, GDI objects and USER objects. Targets are an individual process
 chosen with right-click → `Profile <name> memory` in Processes, or a process
 group chosen with right-click → `Profile <name> group`. A group target sums
@@ -158,7 +158,7 @@ and tooltips for long runs or those that cross midnight. The
 in `app.js` carry the rules. Context-menu support is in `procsBody` handlers;
 process and group rows are focusable so the `ContextMenu` key and Shift+F10 can
 open the same menu. Group rows carry `data-name`, individual rows carry
-`data-pid`. The Profile tab is hidden on POSIX, and a saved `profile` tab falls
+`data-pid`. The Profiling tab is hidden on POSIX, and a saved `profile` tab falls
 back to Ports at start-up.
 
 ## Hidden window and the bridge watchdog
