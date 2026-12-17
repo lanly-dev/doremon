@@ -89,7 +89,6 @@ const Scanner = (() => {
         handles: Number(f[11]) || 0,
         gdi: Number(f[12]) || 0,
         user: Number(f[13]) || 0,
-        ppid: Number(f[14]) || 0,
       });
       return;
     }

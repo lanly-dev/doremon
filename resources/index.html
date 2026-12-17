@@ -209,11 +209,8 @@
 
         <section class="panel" id="panel-profile">
           <div class="profile-view">
-            <div class="profile-head">
-              <span class="profile-target" id="profileTarget">No target selected</span>
-              <button type="button" class="btn tiny ghost" id="profileDoremonBtn">Profile Doremon</button>
-            </div>
-            <p class="empty profile-empty" id="profileEmpty">Right-click a process row in Processes and choose <strong>Profile &lt;name&gt; memory</strong>, or a group row and choose <strong>Profile &lt;name&gt; group</strong>. Use <strong>Profile Doremon</strong> to graph Doremon's own process tree.</p>
+            <span class="profile-target" id="profileTarget">No target selected</span>
+            <p class="empty profile-empty" id="profileEmpty">Right-click a process row in Processes and choose <strong>Profile &lt;name&gt; memory</strong>, or a group row and choose <strong>Profile &lt;name&gt; group</strong>.</p>
             <div class="profile-controls hidden" id="profileControls">
               <button type="button" class="btn tiny" id="profileToggle" disabled>Start</button>
               <label class="profile-duration">Duration <input class="num-input" id="profileDuration" type="number" min="1" max="1440" step="1" value="10" /> min</label>
@@ -249,7 +246,7 @@
                   <li><strong>Processes</strong> — grouped by executable name. Click a group to expand its PIDs, a row to show that process's ports, or the actions column to suspend, resume or kill it. The <strong>Show</strong> menu limits the list to apps, background processes or Windows processes; the choice is saved. An app has a visible window. A Windows process has no window and runs from C:\Windows, or has no readable path. Background is every other process. A tray app with no window is Background.</li>
                   <li><strong>Apps</strong> — one row per program with a visible window: its file icon, process count, CPU, memory, listening ports and the window title. A program that gives no icon shows a plain square. Programs without a window stay in Processes. Some Store apps show as ApplicationFrameHost.exe, the Windows program that owns their window; the name then reads "ApplicationFrameHost · Store app" and the small line keeps the window title.</li>
                   <li><strong>Activity</strong> — ports that appeared or disappeared while Doremon was running. It lives in memory, so it starts empty after a restart.</li>
-                  <li><strong>Profile</strong> — right-click a process row in Processes and choose <strong>Profile &lt;name&gt; memory</strong> for that process, or a group row and choose <strong>Profile &lt;name&gt; group</strong> to add up every process with that name. The item includes the process name. Open Profile and use <strong>Profile Doremon</strong> for Doremon's own process tree. Pick a duration in minutes (1–1440) or tick <strong>1 day</strong>, then <strong>Start</strong>. Four graphs show private memory, handles, GDI objects and USER objects; hover a point for its value and time. Runs up to 60 minutes take one sample per snapshot, longer runs take one per minute. The duration follows the clock even while monitoring is paused, which leaves a gap in the graph; closing the window does not stop capture. Stop freezes the graph, and Clear removes the samples. Picking another target stops the current profile and clears the graph; a restart clears it too.</li>
+                  <li><strong>Profile</strong> — right-click a process row in Processes and choose <strong>Profile &lt;name&gt; memory</strong> for that process, or a group row and choose <strong>Profile &lt;name&gt; group</strong> to add up every process with that name. The item includes the process name. Pick a duration in minutes (1–1440) or tick <strong>1 day</strong>, then <strong>Start</strong>. Four graphs show private memory, handles, GDI objects and USER objects; hover a point for its value and time. Runs up to 60 minutes take one sample per snapshot, longer runs take one per minute. The duration follows the clock even while monitoring is paused, which leaves a gap in the graph; closing the window does not stop capture. Stop freezes the graph, and Clear removes the samples. Picking another target stops the current profile and clears the graph; a restart clears it too.</li>
                   <li><strong>Alerts</strong> — group-size and pinned-port notifications, newest first. A group alert is one row per process name and updates as the count changes. Click it to see the count over time; hover a point for its count and time. The row also shows the group's memory range and executable source, or how many paths when they differ. The graph starts again after a restart. Unread alerts raise the count on the tab and turn the tray icon red.</li>
                   <li><strong>Paused</strong> — the tray icon shows a pause badge in its top-right corner while monitoring is paused. An unread alert adds a red dot at the bottom-right.</li>
                 </ul>
@@ -296,8 +293,6 @@
                   <dd>Open references a process holds to files, registry keys, windows and other objects. A count that keeps rising without falling can point to a leak.</dd>
                   <dt>GDI / USER objects</dt>
                   <dd>Windows drawing and window resources a process holds. Windows limits them per process, so a leak can stop the program from drawing or opening windows.</dd>
-                  <dt>Doremon process tree</dt>
-                  <dd>Doremon's own process and the processes it starts, such as the scanner and WebView2 helpers.</dd>
                   <dt>Group profile</dt>
                   <dd>All running processes with the same executable name, added together. Instances that start or stop during a run join or leave the totals on the next sample.</dd>
                   <dt>Unknown</dt>

@@ -1430,7 +1430,7 @@
 
   /* ---------------------------------------------------------------- profile */
 
-  // Four metrics for one process or Doremon's own process tree. Samples stay
+  // Four metrics for one process or process group. Samples stay
   // in memory for the session; a restart clears any running profile.
   const PROFILE_METRICS = [
     { key: 'privateBytes', label: 'Private memory' },
@@ -1476,30 +1476,12 @@
   function profileTargetProcesses() {
     const target = state.profile.target;
     if (!target) return { present: false, members: [] };
-    if (target.kind === 'process') {
-      const proc = state.processes.find((item) => item.pid === target.pid);
-      return { present: Boolean(proc), members: proc ? [proc] : [] };
-    }
     if (target.kind === 'group') {
       const members = state.processes.filter((item) => item.name === target.name);
       return { present: members.length > 0, members };
     }
-    const root = Number(typeof NL_PID !== 'undefined' ? NL_PID : 0);
-    if (!root) return { present: false, members: [] };
-    if (!state.processes.some((item) => item.pid === root)) return { present: false, members: [] };
-    const ids = new Set([root]);
-    let changed = true;
-    while (changed) {
-      changed = false;
-      for (const proc of state.processes) {
-        if (ids.has(proc.pid)) continue;
-        if (ids.has(Number(proc.ppid))) {
-          ids.add(proc.pid);
-          changed = true;
-        }
-      }
-    }
-    return { present: true, members: state.processes.filter((proc) => ids.has(proc.pid)) };
+    const proc = state.processes.find((item) => item.pid === target.pid);
+    return { present: Boolean(proc), members: proc ? [proc] : [] };
   }
 
   function profileTargetLabel() {
@@ -1508,10 +1490,6 @@
     if (target.kind === 'group') {
       const count = profileTargetProcesses().members.length;
       return target.name + ' group · ' + count + (count === 1 ? ' process' : ' processes');
-    }
-    if (target.kind === 'tree') {
-      const count = profileTargetProcesses().members.length;
-      return 'Doremon process tree · ' + count + (count === 1 ? ' process' : ' processes');
     }
     const proc = state.processes.find((item) => item.pid === target.pid);
     return (proc ? proc.name : target.name) + ' · PID ' + target.pid;
@@ -1561,9 +1539,9 @@
     const same =
       profile.target &&
       profile.target.kind === target.kind &&
-      (target.kind === 'tree' ||
-        (target.kind === 'process' && profile.target.pid === target.pid) ||
-        (target.kind === 'group' && profile.target.name === target.name));
+      (target.kind === 'group'
+        ? profile.target.name === target.name
+        : profile.target.pid === target.pid);
     if (same) {
       renderProfile();
       return;
@@ -1783,10 +1761,6 @@
     const profile = state.profile;
     const hasTarget = Boolean(profile.target);
     updateProfileTargetLabel();
-    const tree = hasTarget && profile.target.kind === 'tree';
-    const doremonBtn = $('profileDoremonBtn');
-    doremonBtn.disabled = tree;
-    doremonBtn.title = tree ? 'Doremon process tree is already selected' : "Profile Doremon's own process tree";
     $('profileEmpty').classList.toggle('hidden', hasTarget);
     $('profileControls').classList.toggle('hidden', !hasTarget);
     $('profileCards').classList.toggle('hidden', !hasTarget);
@@ -1916,7 +1890,6 @@
   function wireProfileUi() {
     $('profileToggle').addEventListener('click', toggleProfile);
     $('profileClear').addEventListener('click', clearProfile);
-    $('profileDoremonBtn').addEventListener('click', () => setProfileTarget({ kind: 'tree' }));
 
     $('profileDuration').addEventListener('change', (event) => {
       const parsed = Math.round(Number(event.target.value));

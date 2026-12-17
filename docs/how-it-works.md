@@ -33,14 +33,11 @@ through `Add-Type`, instead of running cmdlets on every snapshot:
   path and zero CPU instead of failing the snapshot. On the same handle,
   `GetProcessMemoryInfo` (`PROCESS_MEMORY_COUNTERS_EX.PrivateUsage`) gives
   private bytes, `GetProcessHandleCount` gives the handle count and
-  `GetGuiResources(handle, 0/1)` gives GDI and USER object counts. One
-  `CreateToolhelp32Snapshot` pass with `Process32FirstW`/`Process32NextW` builds
-  a PID-to-parent-PID map for the Doremon process tree. A process that denies
-  the handle reports zero for those four metrics; its parent PID still comes
-  from the toolhelp map. Window titles come from one
-  `EnumWindows` pass — the first visible, unowned top-level window per PID — and
-  each executable's version resource is read once per scanner run and cached by
-  path. The rule is the window owner, not the app package: a Store app's window
+  `GetGuiResources(handle, 0/1)` gives GDI and USER object counts. A process
+  that denies the handle reports zero for those four metrics. Window titles come
+  from one `EnumWindows` pass — the first visible, unowned top-level window per
+  PID — and each executable's version resource is read once per scanner run and
+  cached by path. The rule is the window owner, not the app package: a Store app's window
   can belong to `ApplicationFrameHost.exe`, so its Apps row carries that
   program's name and icon. The row name then carries a `· Store app` label,
   built in `app.js` from the `STORE_HOSTS` set; the small line keeps the window
@@ -61,9 +58,9 @@ Both passes have a cmdlet fallback: for a host where the type cannot be
 compiled, and for a cycle whose pass fails.
 
 - `Emit-PsProcesses` walks `Get-Process`, paying a handle open and a window
-  enumeration per row. It reads `PrivateMemorySize64` and `HandleCount`, takes
-  parent PIDs from one `Win32_Process` CIM query, and reports zero for GDI and
-  USER objects because `Get-Process` has no equivalent property.
+  enumeration per row. It reads `PrivateMemorySize64` and `HandleCount`, and
+  reports zero for GDI and USER objects because `Get-Process` has no equivalent
+  property.
 - `Emit-CimSockets` walks `Get-NetTCPConnection` and `Get-NetUDPEndpoint`.
 
 Fallback rows use the same stream protocol, so nothing downstream needs a
@@ -79,7 +76,7 @@ The helper emits tab-separated lines, one snapshot at a time:
 
 ```
 BEGIN <tsMs> <cores>
-P <pid> <name> <cpuSeconds> <memBytes> <threads> <windowTitle> [<description> <company> <path> [<privateBytes> <handles> <gdi> <user> <ppid>]]
+P <pid> <name> <cpuSeconds> <memBytes> <threads> <windowTitle> [<description> <company> <path> [<privateBytes> <handles> <gdi> <user>]]
 I <path> <base64Png>
 L <proto> <address> <port> <state> <pid>
 M <processSource> <socketSource>
@@ -92,8 +89,8 @@ END <tsMs>
 The Windows scanner appends the executable's file description, company name and
 path; the POSIX scanner leaves those fields empty, and the UI falls back to its
 name-based descriptions. Windows P rows also append `privateBytes`,
-`handles`, `gdi`, `user` and `ppid` after the path; `scanner.js` turns missing
-fields into zero so POSIX rows and older streams still parse.
+`handles`, `gdi` and `user` after the path; `scanner.js` turns missing fields
+into zero so POSIX rows and older streams still parse.
 
 `I` carries the file icon of a windowed process's executable as a base64 PNG.
 The Windows scanner sends one per path, once per run, using
@@ -133,14 +130,12 @@ sh resources/native/scanner.sh 2000
 
 The Profile tab (Windows only) records four series for one target: private
 bytes, handles, GDI objects and USER objects. Targets are an individual process
-chosen with right-click → `Profile <name> memory` in Processes, a process group
-chosen with right-click → `Profile <name> group`, or Doremon's own process tree
-from `Profile Doremon`. A group target sums every current process with the same
-name as the group row, so the header reads `<name> group · N processes` and new
-or exited instances join or leave the totals on the next sample. The tree
-starts at `NL_PID` and adds every process whose `ppid` chain reaches it, which
-covers the app, the scanner helper and WebView2 children. Only one profile
-exists at a time; a new target stops the current run and clears its samples.
+chosen with right-click → `Profile <name> memory` in Processes, or a process
+group chosen with right-click → `Profile <name> group`. A group target sums
+every current process with the same name as the group row, so the header reads
+`<name> group · N processes` and new or exited instances join or leave the
+totals on the next sample. Only one profile exists at a time; a new target stops
+the current run and clears its samples.
 
 Capture is wall-clock based. Duration is 1–1440 minutes (default 10); `1 day`
 sets 1440 and disables the field until unchecked. Runs of up to 60 minutes take
