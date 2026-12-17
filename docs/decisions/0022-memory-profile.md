@@ -1,7 +1,7 @@
 # 0022 Memory profile view
 
 - Date: 2026-12-16
-- Status: accepted; the group-row and menu-label rules are superseded by 0023, and the tab-order rule is superseded by 0024
+- Status: accepted; the group-row and menu-label rules are superseded by 0023
 
 ## Context
 

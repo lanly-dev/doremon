@@ -145,6 +145,10 @@
       durationMin: 10,
       savedMinutes: 10,
       oneDay: false,
+      // Duration and snapshot interval captured at Start, so editing the
+      // controls after a run does not change how its samples are drawn.
+      runMinutes: 0,
+      runInterval: 0,
       endsAt: 0,
       nextSampleAt: 0,
       samples: [],
@@ -1441,6 +1445,7 @@
   const PROFILE_CHART_HEIGHT = 68;
   let profileHover = null;
   let processMenuTarget = null;
+  let processMenuRow = null;
 
   function fmtCount(value) {
     return Math.round(Number(value) || 0).toLocaleString('en-US');
@@ -1527,7 +1532,9 @@
     const now = Date.now();
     profile.samples = [];
     profile.running = true;
-    profile.endsAt = now + profile.durationMin * 60000;
+    profile.runMinutes = profile.durationMin;
+    profile.runInterval = state.interval;
+    profile.endsAt = now + profile.runMinutes * 60000;
     profile.nextSampleAt = now;
     profileHover = null;
     renderProfile();
@@ -1586,7 +1593,7 @@
       stopProfile('ended');
       return;
     }
-    const cadence = profile.durationMin > PROFILE_LONG_RUN_MIN ? PROFILE_LONG_INTERVAL_MS : 0;
+    const cadence = profile.runMinutes > PROFILE_LONG_RUN_MIN ? PROFILE_LONG_INTERVAL_MS : 0;
     if (cadence && now < profile.nextSampleAt) return;
     const sums = { privateBytes: 0, handles: 0, gdi: 0, user: 0 };
     for (const proc of target.members) {
@@ -1622,14 +1629,16 @@
 
   function profileUsesDates() {
     const profile = state.profile;
-    if (profile.oneDay || profile.durationMin > PROFILE_LONG_RUN_MIN) return true;
+    if (profile.runMinutes > PROFILE_LONG_RUN_MIN) return true;
     const samples = profile.samples;
     if (samples.length < 2) return false;
     return new Date(samples[0].t).toDateString() !== new Date(samples[samples.length - 1].t).toDateString();
   }
 
   function profileGapLimit() {
-    return (state.profile.durationMin > PROFILE_LONG_RUN_MIN ? PROFILE_LONG_INTERVAL_MS : state.interval) * 3;
+    const profile = state.profile;
+    const interval = profile.runMinutes > PROFILE_LONG_RUN_MIN ? PROFILE_LONG_INTERVAL_MS : profile.runInterval || state.interval;
+    return interval * 3;
   }
 
   function profileChartSvg(samples, key, geometry, metric) {
@@ -1760,7 +1769,8 @@
     }
     status.textContent = text;
     status.className = 'profile-status' + (stateClass ? ' ' + stateClass : '');
-    status.title = profile.durationMin > PROFILE_LONG_RUN_MIN ? 'One sample per minute' : 'One sample per snapshot';
+    const runMinutes = profile.running || profile.samples.length ? profile.runMinutes : profile.durationMin;
+    status.title = runMinutes > PROFILE_LONG_RUN_MIN ? 'One sample per minute' : 'One sample per snapshot';
   }
 
   function updateProfileTargetLabel() {
@@ -1848,7 +1858,7 @@
     return pid > 0 ? { kind: 'process', pid } : null;
   }
 
-  function openProcessMenu(target, clientX, clientY) {
+  function openProcessMenu(target, clientX, clientY, row) {
     if (!isWindows() || !target) return;
     let label = '';
     let resolved;
@@ -1865,6 +1875,7 @@
       return;
     }
     processMenuTarget = resolved;
+    processMenuRow = row || null;
     const menu = $('processMenu');
     const item = $('profileMenuItem');
     item.textContent = label;
@@ -1883,21 +1894,23 @@
     if (!menu) return;
     if (!menu.classList.contains('hidden')) menu.classList.add('hidden');
     processMenuTarget = null;
+    processMenuRow = null;
   }
 
   function openProfileForTarget(target) {
-    if (!target) return;
+    if (!target) return false;
     if (target.kind === 'process') {
       const proc = state.processes.find((item) => item.pid === target.pid);
-      if (!proc) return;
+      if (!proc) return false;
       setProfileTarget({ kind: 'process', pid: proc.pid, name: proc.name });
     } else if (target.kind === 'group') {
-      if (!target.name) return;
+      if (!target.name || !state.processes.some((item) => item.name === target.name)) return false;
       setProfileTarget({ kind: 'group', name: target.name });
     } else {
-      return;
+      return false;
     }
     setActiveTab('profile');
+    return true;
   }
 
   function wireProfileUi() {
@@ -1941,7 +1954,7 @@
       if (!row) return;
       event.preventDefault();
       const target = profileTargetFromRow(row);
-      if (target) openProcessMenu(target, event.clientX, event.clientY);
+      if (target) openProcessMenu(target, event.clientX, event.clientY, row);
       else hideProcessMenu();
     });
 
@@ -1955,13 +1968,15 @@
       const target = profileTargetFromRow(row);
       if (!target) return;
       const rect = row.getBoundingClientRect();
-      openProcessMenu(target, rect.left + 48, Math.min(window.innerHeight - 44, rect.bottom));
+      openProcessMenu(target, rect.left + 48, Math.min(window.innerHeight - 44, rect.bottom), row);
     });
 
     $('profileMenuItem').addEventListener('click', () => {
       const target = processMenuTarget;
       hideProcessMenu();
-      if (target) openProfileForTarget(target);
+      if (!target || !openProfileForTarget(target)) return;
+      const profileTab = document.querySelector('.tab[data-tab="profile"]');
+      if (profileTab) profileTab.focus({ preventScroll: true });
     });
 
     document.addEventListener('click', (event) => {
@@ -1969,7 +1984,12 @@
       if (menu && !menu.contains(event.target)) hideProcessMenu();
     });
     document.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') hideProcessMenu();
+      if (event.key !== 'Escape') return;
+      const menu = $('processMenu');
+      const open = menu && !menu.classList.contains('hidden');
+      const row = processMenuRow;
+      hideProcessMenu();
+      if (open && row && row.isConnected) row.focus({ preventScroll: true });
     });
     window.addEventListener('blur', hideProcessMenu);
     window.addEventListener('resize', hideProcessMenu);
@@ -2219,7 +2239,7 @@
     render();
   }
 
-  // The tab row holds five buttons and the filter controls on the right. A
+  // The tab row holds six buttons and the filter controls on the right. A
   // narrow window can make the two groups wider than the row, so the controls
   // move to a second line and the buttons give up some side padding. Measure
   // with the class off, because the class changes the layout the test reads.

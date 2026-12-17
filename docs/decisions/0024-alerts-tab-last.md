@@ -5,15 +5,14 @@
 
 ## Context
 
-The Profile tab was added after Alerts, so Alerts stopped being the last tab.
-Alerts holds unread notices and its count badge, and should be the final tab in
-the row.
+The tab row holds the data tabs and Alerts. Alerts holds unread notices and its
+count badge, and should stay the final tab in the row. Adding the Profile tab
+must keep that order.
 
 ## Decision
 
 The tab row order is Ports, Processes, Apps, Activity, Profile, Alerts. The
-Alerts tab stays last and keeps its unread count badge. This replaces the
-tab-order rule in 0022.
+Alerts tab stays last and keeps its unread count badge.
 
 ## Consequences
 

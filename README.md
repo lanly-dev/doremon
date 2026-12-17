@@ -49,8 +49,8 @@ the decisions behind them live in [`docs/`](docs/README.md).
   `Profile <name> memory`, or a group row and choose `Profile <name> group` to
   add up every process with that name. Use `Profile Doremon` for Doremon's own
   process tree. The four graphs show private memory, handles, GDI objects and
-  USER objects for 1–1440 minutes or a day; runs over an hour sample once a
-  minute.
+  USER objects. Pick a Duration (1–1440 minutes) or tick `1 day`, then `Start`;
+  `Clear` removes the samples. Runs over an hour sample once a minute.
 - **Tray and single instance** — the tray menu opens the window, pauses
   monitoring, toggles autostart or quits. A second launch brings the running
   window back instead of starting a second monitor.
@@ -123,7 +123,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File resources\native\notify.ps1 
 | `Pinned` / `Unknown` toggles | Show only pinned ports / publisher-less groups |
 | `Suspend` / `Resume` / `Kill` | Freeze, continue or terminate a process |
 | Right-click a process or group row → `Profile <name> memory` / `group` | Open Profile for that process or group; `Profile Doremon` targets Doremon's own tree |
-| Profile `Start` / `Stop` / `1 day` | Record the four graphs for the chosen duration; `1 day` sets 1440 and locks the field |
+| Profile `Start` / `Stop` / `Clear` | Record the four graphs for the chosen Duration; `1 day` sets 1440 and locks the field; `Clear` removes the samples |
 | `All sockets` | Include established TCP connections, not just listeners |
 | Close the window | Hide it; monitoring continues in the tray |
 
