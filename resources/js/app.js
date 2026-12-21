@@ -33,6 +33,12 @@
   // up native tray work, so refresh the counts at most this often; state changes
   // such as pause, alerts or pin counts still apply immediately.
   const TRAY_STATUS_REFRESH_MS = 30000;
+  // A lost tray icon is repaired by native/tray.ps1. Window show and focus can
+  // fire together; skip a repeat focus check for this long after one has run.
+  const TRAY_CHECK_MIN_MS = 10000;
+  // A tick gap this long means the machine slept or the page was frozen. The
+  // shell can drop tray icons on wake, so check the icon when the page resumes.
+  const TRAY_WAKE_GAP_MS = 5000;
   // While monitoring is paused the scanner is stopped, so read the Run entry
   // and approval switch on this cadence to keep the tray tick current.
   const AUTOSTART_POLL_MS = 2000;
@@ -190,6 +196,8 @@
     trayUpdatedAt: 0,
     trayBusy: false,
     trayPending: false,
+    trayChecked: false,
+    explorerPids: '',
     hintTimer: null,
     scanner: { state: 'starting', detail: '' },
   };
@@ -375,6 +383,20 @@
     state.connTotal = connTotal;
     state.lastSnapshotAt = Date.now();
     state.snapshotSources = snapshot.sources || null;
+
+    // An Explorer restart can drop the tray icon; Neutralino cannot add it
+    // again, so repair it when Explorer's pid changes. The first snapshots also
+    // retry the start-up check until the helper succeeds.
+    const explorerPids = processes
+      .filter((proc) => String(proc.name || '').toLowerCase() === 'explorer.exe')
+      .map((proc) => proc.pid)
+      .sort((a, b) => a - b)
+      .join(',');
+    if (explorerPids) {
+      if (state.explorerPids && state.explorerPids !== explorerPids) ensureTrayIcon(true);
+      state.explorerPids = explorerPids;
+    }
+    if (!state.trayChecked) ensureTrayIcon(true);
 
     sampleProfile(Date.now());
 
@@ -2096,17 +2118,39 @@
     return ' · ' + state.pinned.size + ' pinned' + (down ? ' (' + down + ' down)' : '');
   }
 
-  async function updateTray() {
+  function trayIconPath() {
     // Pause and unread alerts each have an icon; the combined icon keeps both
     // marks visible when the two states overlap.
-    let icon = '/resources/icons/trayIcon.png';
     if (state.paused) {
-      icon = state.unreadAlerts > 0
+      return state.unreadAlerts > 0
         ? '/resources/icons/trayIconPausedAlert.png'
         : '/resources/icons/trayIconPaused.png';
-    } else if (state.unreadAlerts > 0) {
-      icon = '/resources/icons/trayIconAlert.png';
     }
+    return state.unreadAlerts > 0 ? '/resources/icons/trayIconAlert.png' : '/resources/icons/trayIcon.png';
+  }
+
+  // Check that the shell still has Doremon's icon and add it again when it is
+  // missing; see native/tray.ps1.
+  let trayRepairBusy = false;
+  let trayLastCheck = 0;
+  async function ensureTrayIcon(force = false) {
+    if (!isWindows() || trayRepairBusy) return;
+    const now = Date.now();
+    if (!force && now - trayLastCheck < TRAY_CHECK_MIN_MS) return;
+    trayRepairBusy = true;
+    trayLastCheck = now;
+    try {
+      await TrayRepair.ensure(trayIconPath());
+      state.trayChecked = true;
+    } catch (error) {
+      Neutralino.debug.log('Tray repair failed: ' + ((error && error.message) || error), 'WARNING');
+    } finally {
+      trayRepairBusy = false;
+    }
+  }
+
+  async function updateTray() {
+    const icon = trayIconPath();
     const pinnedDown = pinnedDownCount();
     const menu = [
       {
@@ -2530,7 +2574,12 @@
       (kind === 'stale' ? ' · overdue, the scanner may be stuck' : '');
   }
 
+  let lastTickAt = 0;
+
   function tick() {
+    const now = Date.now();
+    if (lastTickAt && now - lastTickAt > TRAY_WAKE_GAP_MS) ensureTrayIcon(true);
+    lastTickAt = now;
     renderHealth();
     tickProfile();
     if (state.scanner.state === 'running' && state.lastSnapshotAt) {
@@ -3175,6 +3224,7 @@
     Neutralino.events.on('windowShow', () => {
       setWindowVisible(true);
       render();
+      ensureTrayIcon();
     });
 
     Neutralino.events.on('windowHide', () => {
@@ -3184,7 +3234,10 @@
     // The toast protocol handler raises the window with the Win32 ShowWindow,
     // outside Neutralino's window API. Focus and restore events cover that path
     // even if it does not emit windowShow.
-    const markWindowVisible = () => setWindowVisible(true);
+    const markWindowVisible = () => {
+      setWindowVisible(true);
+      ensureTrayIcon();
+    };
     Neutralino.events.on('windowFocus', markWindowVisible);
     Neutralino.events.on('windowRestore', markWindowVisible);
     // A page visibility change can arrive without a matching window event, so

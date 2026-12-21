@@ -172,6 +172,30 @@ port from 1024 to 65535. Keep that list in step with Chromium's
 `kRestrictedPorts`. Doremon loads only its own local pages with a one-time
 token, not arbitrary sites.
 
+## Tray icon recovery
+
+Neutralino 6.10.0 handles the shell's `TaskbarCreated` message with its own
+tray state in `lib/webview/webview.h`, separate from the state used by
+`os.setTray` in `api/os/os.cpp`. That record is empty, so the handler cannot add
+Doremon's icon again after Explorer restarts. `os.setTray` also only sends
+`NIM_MODIFY`, which fails when the shell has lost the icon. Windows can drop the
+icon on wake from sleep too.
+
+`native/tray.ps1` finds the `Neutralinojs_webview` window owned by Doremon's
+pid. It asks the shell with `Shell_NotifyIconGetRect` whether icon ID 1000 is
+still present. When it is missing, the helper adds it with
+`Shell_NotifyIcon(NIM_ADD)` using the current tray PNG and callback message
+`WM_USER + 2`, the callback Neutralino's window procedure uses for the tray
+menu. `tray.js` fetches the icon from the resource server and runs the helper
+through `ScriptRunner`.
+
+`ensureTrayIcon()` in `app.js` runs the helper on the first snapshot until one
+run succeeds, when the Explorer pid changes, after a tick gap longer than
+5 seconds (sleep or a frozen page), and on window show/focus/restore. Focus
+checks are throttled to once per 10 seconds. The helper does not write Windows registry
+values. If Windows has put the icon in the hidden-icons overflow, the helper
+leaves it there: only the user's taskbar setting can promote it.
+
 ## Hidden window and the bridge watchdog
 
 Closing the window hides it, but the page keeps running. It probes the native
