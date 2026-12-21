@@ -40,7 +40,7 @@
       "resizable": true,
       "skipTaskbar": false,
       "exitProcessOnClose": false,
-      "webviewArgs": "--disable-background-timer-throttling --disable-renderer-backgrounding --disable-features=IntensiveWakeUpThrottling"
+      "webviewArgs": "--disable-background-timer-throttling --disable-renderer-backgrounding --disable-features=IntensiveWakeUpThrottling --explicitly-allowed-ports=1719,1720,1723,2049,3659,4045,5060,5061,6000,6566,6665,6666,6667,6668,6669,6697,10080"
     }
   },
   "cli": {

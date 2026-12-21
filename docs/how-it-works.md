@@ -161,6 +161,17 @@ open the same menu. Group rows carry `data-name`, individual rows carry
 `data-pid`. The Profiling tab is hidden on POSIX, and a saved `profile` tab falls
 back to Ports at start-up.
 
+## Launch port
+
+`neutralino.config.json` sets `port` to `0`, so Windows chooses a free port at
+each launch. WebView2 rejects Chromium's restricted ports with
+`ERR_UNSAFE_PORT`. If the app lands on one, the page never loads, so no tray
+icon appears and the single-instance guard does not run. The `webviewArgs`
+setting therefore adds `--explicitly-allowed-ports=` with every restricted
+port from 1024 to 65535. Keep that list in step with Chromium's
+`kRestrictedPorts`. Doremon loads only its own local pages with a one-time
+token, not arbitrary sites.
+
 ## Hidden window and the bridge watchdog
 
 Closing the window hides it, but the page keeps running. It probes the native
