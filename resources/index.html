@@ -200,8 +200,14 @@
 
         <section class="panel" id="panel-alerts">
           <div class="activity-head">
-            <span id="alertsSummary">Group and pinned-port alerts show up here.</span>
-            <button class="btn tiny ghost" id="clearAlerts">Clear</button>
+            <span id="alertsSummary">Group, pinned-port and unknown-listener alerts show up here.</span>
+            <div class="activity-actions">
+              <label class="toggle" title="Notify when a process with no publisher, description or built-in explanation starts listening. Ports already open at launch stay quiet.">
+                <input type="checkbox" id="alertUnknown" />
+                <span>Unknown listeners</span>
+              </label>
+              <button class="btn tiny ghost" id="clearAlerts">Clear</button>
+            </div>
           </div>
           <ul class="events alerts" id="alertsList"></ul>
           <p class="empty hidden" id="alertsEmpty">No alerts yet.</p>
@@ -247,7 +253,7 @@
                   <li><strong>Apps</strong> — one row per program with a visible window: its file icon, process count, CPU, memory, listening ports and the window title. A program that gives no icon shows a plain square. Programs without a window stay in Processes. Some Store apps show as ApplicationFrameHost.exe, the Windows program that owns their window; the name then reads "ApplicationFrameHost · Store app" and the small line keeps the window title.</li>
                   <li><strong>Activity</strong> — ports that appeared or disappeared while Doremon was running. It lives in memory, so it starts empty after a restart.</li>
                   <li><strong>Profiling</strong> — right-click a process row in Processes and choose <strong>Profile &lt;name&gt; memory</strong> for that process, or a group row and choose <strong>Profile &lt;name&gt; group</strong> to add up every process with that name. The item includes the process name. Pick a duration in minutes (1–1440) or tick <strong>1 day</strong>, then <strong>Start</strong>. Four graphs show private memory, handles, GDI objects and USER objects; hover a point for its value and time. Runs up to 60 minutes take one sample per snapshot, longer runs take one per minute. The duration follows the clock even while monitoring is paused, which leaves a gap in the graph; closing the window does not stop capture. Stop freezes the graph, and Clear removes the samples. Picking another target stops the current profile and clears the graph; a restart clears it too.</li>
-                  <li><strong>Alerts</strong> — group-size and pinned-port notifications, newest first. A group alert is one row per process name and updates as the count changes. Click it to see the count over time; hover a point for its count and time. The row also shows the group's memory range and executable source, or how many paths when they differ. The graph starts again after a restart. Unread alerts raise the count on the tab and turn the tray icon red.</li>
+                  <li><strong>Alerts</strong> — group-size, pinned-port and opt-in unknown-listener notifications, newest first. Turn on <strong>Unknown listeners</strong> in the Alerts header to be notified when a process with no publisher, description or built-in explanation starts listening; ports already open at launch stay quiet. A group alert is one row per process name and updates as the count changes. Click it to see the count over time; hover a point for its count and time. The row also shows the group's memory range and executable source, or how many paths when they differ. The graph starts again after a restart. Unread alerts raise the count on the tab and turn the tray icon red.</li>
                   <li><strong>Paused</strong> — the tray icon shows a pause badge in its top-right corner while monitoring is paused. An unread alert adds a red dot at the bottom-right.</li>
                 </ul>
                 <p><strong>Suspend</strong> freezes the process; it keeps its memory and can be resumed. <strong>Kill</strong> ends the process, so unsaved work is lost. Both ask for confirmation first.</p>

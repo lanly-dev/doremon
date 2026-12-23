@@ -14,6 +14,7 @@
   const EVENT_LIMIT = 500;
   const EVENT_RENDER_LIMIT = 300;
   const ALERT_LIMIT = 100;
+  const ALERT_KINDS = new Set(['group', 'port', 'system', 'unknown']);
   // A group row follows its count on every snapshot. Coalesce those saves so
   // the file is written at most this often; events and user actions still save
   // at once, and quit, hide and unload flush what is pending.
@@ -116,6 +117,9 @@
     showAllSockets: false,
     pinOnly: false,
     unknownOnly: false,
+    // Opt-in: alert when a process with no publisher, description or built-in
+    // explanation starts listening. Off by default.
+    alertUnknown: false,
     // Processes "Show" filter: all, apps, background or windows. A title makes
     // a row an app; otherwise the path decides between Windows and background.
     procCategory: 'all',
@@ -137,9 +141,9 @@
     events: [],
     eventSeq: 0,
     eventCount: 0,
-    // Group and pinned-port alerts, newest first. `read` drives the tab count
-    // and the red tray icon; opening the Alerts tab in a visible window marks
-    // them all read.
+    // Group, pinned-port and unknown-listener alerts, newest first. `read`
+    // drives the tab count and the red tray icon; opening the Alerts tab in a
+    // visible window marks them all read.
     alerts: [],
     // Group key of the alert whose count graph is open; one at a time.
     openAlert: null,
@@ -293,6 +297,39 @@
     recordAlert('port', title, body);
   }
 
+  // New listeners owned by an unknown process. The check uses the same test as
+  // the Unknown filter and is opt-in. Like pinned ports, the first snapshot
+  // only sets the baseline, so listeners already open at launch stay quiet.
+  // New ports for one PID in the same snapshot make one alert.
+  function checkUnknownListeners(opened, groups) {
+    if (!state.alertUnknown || !opened.length) return;
+    const groupByName = new Map();
+    for (const group of groups) groupByName.set(group.name, group);
+    const byPid = new Map();
+    for (const record of opened) {
+      const group = groupByName.get(record.name);
+      if (!group || !isUnknownGroup(group)) continue;
+      let entry = byPid.get(record.pid);
+      if (!entry) {
+        entry = { group, pid: record.pid, records: [] };
+        byPid.set(record.pid, entry);
+      }
+      entry.records.push(record);
+    }
+    for (const { group, pid, records } of byPid.values()) {
+      const list = records
+        .sort((a, b) => a.proto.localeCompare(b.proto) || a.port - b.port)
+        .map((record) => record.proto.toUpperCase() + ' :' + record.port)
+        .join(', ');
+      const proc = state.processes.find((item) => item.pid === pid);
+      const title = 'Unknown listener: ' + group.name;
+      const body = 'Listening on ' + list + ' · PID ' + pid + ' · ' + ((proc && proc.path) || 'path unavailable');
+      flashStatus(title + ' on ' + list);
+      Notifier.show(title, body);
+      recordAlert('unknown', title, body);
+    }
+  }
+
   /* -------------------------------------------------------------- snapshots */
 
   function buildSnapshot(snapshot) {
@@ -417,7 +454,9 @@
     recordEvents(closed, 'closed', ts);
     recordEvents(opened, 'opened', ts);
 
-    checkGroupLimits(processGroups(processes, state.sort.processes), { pruneMissing: true });
+    const groups = processGroups(processes, state.sort.processes);
+    checkGroupLimits(groups, { pruneMissing: true });
+    if (state.loggedFirstSnapshot) checkUnknownListeners(opened, groups);
 
     if (!state.loggedFirstSnapshot) {
       state.loggedFirstSnapshot = true;
@@ -2035,7 +2074,7 @@
     const unread = state.unreadAlerts ? ' · ' + state.unreadAlerts + ' new' : '';
     $('alertsSummary').textContent = alerts.length
       ? alerts.length + ' alert' + (alerts.length === 1 ? '' : 's') + unread
-      : 'Group and pinned-port alerts show up here.';
+      : 'Group, pinned-port and unknown-listener alerts show up here.';
 
     list.innerHTML = alerts
       .map((alert) => {
@@ -2649,6 +2688,7 @@
       if ([1000, 2000, 5000].includes(prefs.interval)) state.interval = prefs.interval;
       if (typeof prefs.showAllSockets === 'boolean') state.showAllSockets = prefs.showAllSockets;
       if (typeof prefs.hideUdp === 'boolean') state.hideUdp = prefs.hideUdp;
+      if (typeof prefs.alertUnknown === 'boolean') state.alertUnknown = prefs.alertUnknown;
       if (['ports', 'processes', 'apps', 'activity', 'alerts', 'profile'].includes(prefs.tab)) state.tab = prefs.tab;
       if (typeof prefs.pinOnly === 'boolean') state.pinOnly = prefs.pinOnly;
       if (typeof prefs.unknownOnly === 'boolean') state.unknownOnly = prefs.unknownOnly;
@@ -2679,7 +2719,7 @@
           .slice(0, ALERT_LIMIT)
           .map((alert) => {
             const title = alert.title.slice(0, 200);
-            const kind = alert.kind === 'port' ? 'port' : alert.kind === 'system' ? 'system' : 'group';
+            const kind = ALERT_KINDS.has(alert.kind) ? alert.kind : 'group';
             const item = {
               ts: alert.ts,
               kind,
@@ -2740,6 +2780,7 @@
       interval: state.interval,
       showAllSockets: state.showAllSockets,
       hideUdp: state.hideUdp,
+      alertUnknown: state.alertUnknown,
       tab: state.tab,
       pinOnly: state.pinOnly,
       unknownOnly: state.unknownOnly,
@@ -3067,6 +3108,11 @@
       renderActivity();
     });
 
+    $('alertUnknown').addEventListener('change', (event) => {
+      state.alertUnknown = event.target.checked;
+      savePrefs();
+    });
+
     $('pinOnly').addEventListener('change', (event) => {
       state.pinOnly = event.target.checked;
       savePrefs();
@@ -3277,6 +3323,7 @@
     $('interval').value = String(state.interval);
     $('allSockets').checked = state.showAllSockets;
     $('hideUdp').checked = state.hideUdp;
+    $('alertUnknown').checked = state.alertUnknown;
     $('pinOnly').checked = state.pinOnly;
     $('unknownOnly').checked = state.unknownOnly;
     $('procCategory').value = state.procCategory;

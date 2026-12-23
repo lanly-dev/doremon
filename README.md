@@ -30,9 +30,13 @@ the decisions behind them live in [`docs/`](docs/README.md).
   path (or the number of paths), and a click opens a count graph over this
   session; hover a point for its count and time. The limit is the `Alert over`
   field; `0` turns it off.
-- **Alert center** — group and pinned-port alerts are kept in the Alerts tab,
-  newest first, and survive a restart. Unread ones mark the tab and the tray
-  icon red until the Alerts tab is on screen.
+- **Unknown listener alerts** — turn on `Unknown listeners` in the Alerts
+  header to get a notification and an alert row when a process with no
+  publisher, description or built-in explanation starts listening. The first
+  scan sets the baseline, so ports already open at launch stay quiet.
+- **Alert center** — group, pinned-port and unknown-listener alerts are kept in
+  the Alerts tab, newest first, and survive a restart. Unread ones mark the tab
+  and the tray icon red until the Alerts tab is on screen.
 - **Ports** — every listening TCP socket and bound UDP endpoint with its owner,
   PID and bind address.
 - **Open/close tracking** — each snapshot is diffed against the previous one, so
@@ -196,7 +200,6 @@ resources/icons/           # app + tray icons
 ## Ideas for later
 
 - Persisted port history, so the Activity log survives restarts.
-- An opt-in alert when a new publisher-less executable starts listening.
 - A `Restart as administrator` action.
 - A per-process socket detail view.
 - A network monitor: per-process upload and download rates with a small traffic
