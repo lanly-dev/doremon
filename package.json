@@ -6,6 +6,7 @@
   "scripts": {
     "start": "npx --yes @neutralinojs/neu@latest run",
     "update": "npx --yes @neutralinojs/neu@latest update",
-    "build": "node scripts/build.mjs"
+    "build": "node scripts/build.mjs",
+    "release-check": "node scripts/release-check.mjs"
   }
 }

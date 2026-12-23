@@ -78,8 +78,13 @@ npx --yes @neutralinojs/neu@latest run -- --window-enable-inspector
 ## Build
 
 ```bash
-npm run build    # scripts/build.mjs -> dist/doremon/doremon-win_x64.exe
+npm run build          # scripts/build.mjs -> dist/doremon/doremon-win_x64.exe
+npm run release-check  # clean tree: build, footer label, tray check
 ```
+
+`npm run release-check` needs a clean git tree. It builds, reads the footer
+commit label from the running build, and tests that the tray helper adds a
+missing icon.
 
 The build embeds the resources, so the result is a single executable: copy it
 anywhere and run it. Preferences and alert history live in a `.storage` folder

@@ -301,3 +301,21 @@ Flags: `--clean` wipes `dist/` first, `--no-update` never touches `bin/`.
 `neu` copies every platform binary and also bundles all of them into a ZIP. The
 build deletes the other platforms and that ZIP, so on Windows `dist/` ends up
 with just `doremon-win_x64.exe`.
+
+## Release check
+
+`npm run release-check` (`scripts/release-check.mjs`, Windows only) checks a
+release build end to end. It stops when `git status --porcelain` is not empty,
+so the footer stamp matches a commit. It runs `scripts/build.mjs --clean`, keeps
+`dist/doremon/.storage` across the build, and checks `resources/js/build-info.json`
+for the current commit with `dirty: false`.
+
+It copies the exe to a temp folder so the saved preferences stay untouched,
+starts it visible, and reads the footer label through Windows UI Automation.
+The label must equal `v<version> · <short commit>`; then it hides the window.
+Next it deletes icon ID 1000 with `Shell_NotifyIcon(NIM_DELETE)`, runs
+`resources/native/tray.ps1` with the tray PNG, and expects
+`Shell_NotifyIconGetRect` to find the icon again. A tray mod or shell cache can
+still answer for the deleted icon; in that case the check runs the helper on a
+fresh `Neutralinojs_webview` window with no icon and reports that fallback.
+Quit a copy running from `dist/` first, because the build replaces it.
