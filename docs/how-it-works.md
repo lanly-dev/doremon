@@ -192,7 +192,9 @@ through `ScriptRunner`.
 `ensureTrayIcon()` in `app.js` runs the helper on the first snapshot until one
 run succeeds, when the Explorer pid changes, after a tick gap longer than
 5 seconds (sleep or a frozen page), and on window show/focus/restore. Focus
-checks are throttled to once per 10 seconds. The helper does not write Windows registry
+checks are throttled to once per 10 seconds. The scanner reports Windows
+process names without `.exe` (`explorer`), so the pid check matches both
+`explorer` and `explorer.exe`. The helper does not write Windows registry
 values. If Windows has put the icon in the hidden-icons overflow, the helper
 leaves it there: only the user's taskbar setting can promote it.
 

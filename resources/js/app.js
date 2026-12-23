@@ -385,10 +385,15 @@
     state.snapshotSources = snapshot.sources || null;
 
     // An Explorer restart can drop the tray icon; Neutralino cannot add it
-    // again, so repair it when Explorer's pid changes. The first snapshots also
-    // retry the start-up check until the helper succeeds.
+    // again, so repair it when Explorer's pid changes. The Windows scanner
+    // reports process names without ".exe" ("explorer"), so accept both forms.
+    // The first snapshots also retry the start-up check until the helper
+    // succeeds.
     const explorerPids = processes
-      .filter((proc) => String(proc.name || '').toLowerCase() === 'explorer.exe')
+      .filter((proc) => {
+        const name = String(proc.name || '').toLowerCase();
+        return name === 'explorer' || name === 'explorer.exe';
+      })
       .map((proc) => proc.pid)
       .sort((a, b) => a - b)
       .join(',');
