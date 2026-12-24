@@ -138,6 +138,8 @@
     listeners: new Map(),
     prevCpu: new Map(),
     prevTs: 0,
+    // Activity log, newest first. The newest EVENT_LIMIT entries persist in
+    // preferences; eventSeq labels rows for this session only.
     events: [],
     eventSeq: 0,
     eventCount: 0,
@@ -451,8 +453,13 @@
 
     evaluatePinned(nextListeners);
 
-    recordEvents(closed, 'closed', ts);
-    recordEvents(opened, 'opened', ts);
+    // The first snapshot sets the listener baseline, so restored events are
+    // not mixed with an open event for every port already listening at launch.
+    if (state.loggedFirstSnapshot) {
+      const closedAdded = recordEvents(closed, 'closed', ts);
+      const openedAdded = recordEvents(opened, 'opened', ts);
+      if (closedAdded || openedAdded) savePrefs();
+    }
 
     const groups = processGroups(processes, state.sort.processes);
     checkGroupLimits(groups, { pruneMissing: true });
@@ -471,11 +478,11 @@
   }
 
   function recordEvents(records, kind, ts) {
-    if (!records.length) return;
+    if (!records.length) return false;
     state.eventCount += records.length;
     const visible = records.filter((record) => !hidesEvent(record));
     state.hiddenUdp += records.length - visible.length;
-    if (!visible.length) return;
+    if (!visible.length) return false;
     const entries = visible.map((record) => ({
       id: ++state.eventSeq,
       ts,
@@ -488,6 +495,7 @@
     }));
     state.events = entries.reverse().concat(state.events);
     if (state.events.length > EVENT_LIMIT) state.events.length = EVENT_LIMIT;
+    return true;
   }
 
   /* ----------------------------------------------------------------- render */
@@ -1186,9 +1194,10 @@
       state.hideUdp && state.hiddenUdp > 0
         ? 'No visible port events. ' + hiddenLabel + ' by the filter.'
         : 'No port events yet.';
+    const eventLabel = state.events.length === 1 ? ' event' : ' events';
     let summary = events.length
-      ? state.events.length + ' events · ports are tracked while Doremon runs'
-      : 'Ports that open and close while Doremon is running show up here.';
+      ? state.events.length + eventLabel + ' · newest ' + EVENT_LIMIT + ' kept across restarts'
+      : 'Ports that open and close while Doremon runs show up here. The newest ' + EVENT_LIMIT + ' stay across restarts.';
     // Keep the filter's effect visible, not just its checkbox.
     if (state.hideUdp) summary += ' · ' + hiddenLabel;
     $('activitySummary').textContent = summary;
@@ -2765,6 +2774,30 @@
         });
         recountUnread();
       }
+      if (Array.isArray(prefs.events)) {
+        state.events = [];
+        state.eventSeq = 0;
+        for (const event of prefs.events) {
+          if (state.events.length >= EVENT_LIMIT) break;
+          if (!event || typeof event !== 'object') continue;
+          if (!Number.isFinite(event.ts)) continue;
+          if (event.kind !== 'opened' && event.kind !== 'closed') continue;
+          if (typeof event.proto !== 'string' || typeof event.name !== 'string') continue;
+          if (!Number.isFinite(event.port) || event.port < 0 || event.port > 65535) continue;
+          if (!Number.isFinite(event.pid) || event.pid < 0) continue;
+          state.events.push({
+            id: ++state.eventSeq,
+            ts: event.ts,
+            kind: event.kind,
+            proto: event.proto.slice(0, 16).toLowerCase(),
+            port: Math.round(event.port),
+            pid: Math.round(event.pid),
+            name: event.name.slice(0, 200),
+            addr: typeof event.addr === 'string' ? event.addr.slice(0, 300) : '',
+          });
+        }
+        state.eventCount = state.events.length;
+      }
       // Persist the rewrite once the whole file has loaded, so the save carries
       // the values parsed above rather than defaults for the blocks not yet read.
       if (pinsMigrated) savePrefs();
@@ -2787,6 +2820,15 @@
       procCategory: state.procCategory,
       expandedGroups: Array.from(state.expandedGroups),
       groupLimit: state.groupLimit,
+      events: state.events.slice(0, EVENT_LIMIT).map((event) => ({
+        ts: event.ts,
+        kind: event.kind,
+        proto: event.proto,
+        port: event.port,
+        pid: event.pid,
+        name: event.name,
+        addr: event.addr || '',
+      })),
       alerts: state.alerts.slice(0, ALERT_LIMIT).map((alert) => {
         const item = {
           ts: alert.ts,
@@ -3146,6 +3188,7 @@
       state.events = [];
       state.eventCount = 0;
       state.hiddenUdp = 0;
+      savePrefs();
       renderStats();
       renderActivity();
     });
@@ -3335,6 +3378,7 @@
     }
     setActiveTab(state.tab);
     renderAlerts();
+    renderActivity();
     updateRowCount();
     renderStats();
 

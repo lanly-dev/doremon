@@ -278,6 +278,23 @@ app rewrites that copy on its next notification, so cleaning up a running app
 can leave the file behind. Toasts already in the Notification Center stop
 activating once the protocol is gone.
 
+## Activity persistence
+
+`state.events` holds the Activity log newest first and caps it at
+`EVENT_LIMIT` (500). The first snapshot sets the listener baseline; listeners
+already open at launch do not become open events. Later snapshots diff against
+the previous listener map; `recordEvents` adds visible opens and closes, and
+`buildSnapshot` saves once when either diff adds events.
+
+`prefsPayload` stores the newest `EVENT_LIMIT` entries under `events`, each
+with `ts`, `kind`, `proto`, `port`, `pid`, `name` and `addr`. `id` is a session
+sequence and is not stored. `loadPrefs` skips malformed entries, keeps the
+first `EVENT_LIMIT` valid items, assigns new ids and sets `eventCount` to the
+loaded count before the first render. `Clear` empties the list, resets the
+count and the hidden-UDP tally, and saves the empty list so the stored events
+are removed too. Turning on `Hide UDP churn` also saves the filtered list. The
+hidden-UDP tally is session-only.
+
 ## Unknown listener alerts
 
 The Alerts header has an opt-in `Unknown listeners` toggle, saved as
@@ -299,13 +316,14 @@ the toggle on does not alert for listeners that are already open.
 
 ## Preferences storage
 
-Preferences and alert history live in a `.storage` folder beside the executable,
-so a copy in a new folder starts with the default settings. That folder must be
-writable. If the file cannot be opened or a save fails, Doremon says so in the
-status bar and logs a warning in `neutralinojs.log`. An existing file that cannot
-be opened is left untouched, and saving pauses for that session so defaults
-cannot replace it; restart Doremon after fixing the file. Unusable JSON only gets
-a log entry; the next save replaces it with the defaults.
+Preferences, alert history and the newest Activity events live in a `.storage`
+folder beside the executable, so a copy in a new folder starts with the default
+settings. That folder must be writable. If the file cannot be opened or a save
+fails, Doremon says so in the status bar and logs a warning in
+`neutralinojs.log`. An existing file that cannot be opened is left untouched,
+and saving pauses for that session so defaults cannot replace it; restart
+Doremon after fixing the file. Unusable JSON only gets a log entry; the next
+save replaces it with the defaults.
 
 ## Build
 

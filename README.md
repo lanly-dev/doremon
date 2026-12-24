@@ -40,7 +40,9 @@ the decisions behind them live in [`docs/`](docs/README.md).
 - **Ports** — every listening TCP socket and bound UDP endpoint with its owner,
   PID and bind address.
 - **Open/close tracking** — each snapshot is diffed against the previous one, so
-  a port that appears or disappears becomes an event with a timestamp. The
+  a port that appears or disappears becomes an event with a timestamp. The first
+  snapshot sets the baseline. The newest 500 events are saved and restored after
+  a restart, and **Clear** removes both the list and the saved copy. The
   **Hide UDP churn** toggle keeps UDP opens and closes out of the log.
 - **Link between views** — click a process to see only its ports, or a port to
   filter by its PID. Click an app to open its processes in Processes. Click the
@@ -136,9 +138,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File resources\native\notify.ps1 
 | `All sockets` | Include established TCP connections, not just listeners |
 | Close the window | Hide it; monitoring continues in the tray |
 
-Refresh interval, tab, toggles, the alert limit, pins, filters and the alert
-history — including each group row's count, peak, memory range and source paths
-— persist through `Neutralino.storage`.
+Refresh interval, tab, toggles, the alert limit, pins, filters, the newest 500
+Activity events and the alert history — including each group row's count, peak,
+memory range and source paths — persist through `Neutralino.storage`.
 
 ## How monitoring works
 
@@ -178,8 +180,9 @@ resources/icons/           # app + tray icons
 
 - Protected processes and processes of other users need Doremon to run elevated.
 - Suspended state is known only for processes this session touched.
-- The event log and the group count graph live in memory and start empty after a
-  restart; the alert rows' peak, memory range and source paths are stored.
+- The group count graph lives in memory and starts empty after a restart. The
+  Activity log keeps the newest 500 events, and the alert rows' peak, memory
+  range and source paths are stored.
 - Linux tray icons need an app-indicator library.
 - The POSIX scanner is best-effort and not yet tested on macOS/Linux.
 - Publisher and description come from the executable's version resource, not a
@@ -199,7 +202,6 @@ resources/icons/           # app + tray icons
 
 ## Ideas for later
 
-- Persisted port history, so the Activity log survives restarts.
 - A `Restart as administrator` action.
 - A per-process socket detail view.
 - A network monitor: per-process upload and download rates with a small traffic
