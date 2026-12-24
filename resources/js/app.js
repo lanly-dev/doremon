@@ -12,7 +12,6 @@
   // alerts never persisted. Keep this key dot-free.
   const PREFS_KEY = 'doremon-prefs';
   const EVENT_LIMIT = 500;
-  const EVENT_RENDER_LIMIT = 300;
   const ALERT_LIMIT = 100;
   const ALERT_KINDS = new Set(['group', 'port', 'system', 'unknown']);
   // A group row follows its count on every snapshot. Coalesce those saves so
@@ -136,10 +135,8 @@
     prevCpu: new Map(),
     prevTs: 0,
     // Activity log, newest first. The newest EVENT_LIMIT entries persist in
-    // preferences; eventSeq labels rows for this session only.
+    // preferences.
     events: [],
-    eventSeq: 0,
-    eventCount: 0,
     // Group, pinned-port and unknown-listener alerts, newest first. `read`
     // drives the tab count and the red tray icon; opening the Alerts tab in a
     // visible window marks them all read.
@@ -476,12 +473,10 @@
 
   function recordEvents(records, kind, ts) {
     if (!records.length) return false;
-    state.eventCount += records.length;
     const visible = records.filter((record) => !hidesEvent(record));
     state.hiddenUdp += records.length - visible.length;
     if (!visible.length) return false;
     const entries = visible.map((record) => ({
-      id: ++state.eventSeq,
       ts,
       kind,
       proto: record.proto,
@@ -580,7 +575,7 @@
     const mem = state.processes.reduce((sum, proc) => sum + (proc.mem || 0), 0);
     $('statMem').textContent = state.processes.length ? fmtBytes(mem) : '—';
 
-    $('statEvents').textContent = String(state.eventCount);
+    $('statEvents').textContent = String(state.events.length);
 
     const pinnedDown = Array.from(state.pinned.values()).filter((entry) => entry.up === false).length;
     $('pinOnlyLabel').textContent = state.pinned.size
@@ -1184,17 +1179,17 @@
 
   function renderActivity() {
     const list = $('eventsList');
-    const events = state.events.slice(0, EVENT_RENDER_LIMIT);
+    const events = state.events;
     const hiddenLabel = state.hiddenUdp === 1 ? '1 UDP event hidden' : state.hiddenUdp + ' UDP events hidden';
     $('eventsEmpty').classList.toggle('hidden', events.length > 0);
     $('eventsEmpty').textContent =
       state.hideUdp && state.hiddenUdp > 0
         ? 'No visible port events. ' + hiddenLabel + ' by the filter.'
         : 'No port events yet.';
-    const eventLabel = state.events.length === 1 ? ' event' : ' events';
+    const eventLabel = events.length === 1 ? ' event' : ' events';
     let summary = events.length
-      ? state.events.length + eventLabel + ' · newest ' + EVENT_LIMIT + ' kept across restarts'
-      : 'Ports that open and close while Doremon runs show up here. The newest ' + EVENT_LIMIT + ' stay across restarts.';
+      ? events.length + eventLabel + ' · up to ' + EVENT_LIMIT + ' saved across restarts'
+      : 'Ports that open and close while Doremon runs show up here. Up to ' + EVENT_LIMIT + ' events stay across restarts.';
     // Keep the filter's effect visible, not just its checkbox.
     if (state.hideUdp) summary += ' · ' + hiddenLabel;
     $('activitySummary').textContent = summary;
@@ -2772,7 +2767,6 @@
       }
       if (Array.isArray(prefs.events)) {
         state.events = [];
-        state.eventSeq = 0;
         for (const event of prefs.events) {
           if (state.events.length >= EVENT_LIMIT) break;
           if (!event || typeof event !== 'object') continue;
@@ -2782,7 +2776,6 @@
           if (!Number.isFinite(event.port) || event.port < 0 || event.port > 65535) continue;
           if (!Number.isFinite(event.pid) || event.pid < 0) continue;
           state.events.push({
-            id: ++state.eventSeq,
             ts: event.ts,
             kind: event.kind,
             proto: event.proto.slice(0, 16).toLowerCase(),
@@ -2792,7 +2785,6 @@
             addr: typeof event.addr === 'string' ? event.addr.slice(0, 300) : '',
           });
         }
-        state.eventCount = state.events.length;
       }
       // Persist the rewrite once the whole file has loaded, so the save carries
       // the values parsed above rather than defaults for the blocks not yet read.
@@ -2815,15 +2807,7 @@
       procCategory: state.procCategory,
       expandedGroups: Array.from(state.expandedGroups),
       groupLimit: state.groupLimit,
-      events: state.events.slice(0, EVENT_LIMIT).map((event) => ({
-        ts: event.ts,
-        kind: event.kind,
-        proto: event.proto,
-        port: event.port,
-        pid: event.pid,
-        name: event.name,
-        addr: event.addr || '',
-      })),
+      events: state.events,
       alerts: state.alerts.slice(0, ALERT_LIMIT).map((alert) => {
         const item = {
           ts: alert.ts,
@@ -3142,7 +3126,9 @@
         state.events = kept;
       }
       savePrefs();
+      renderStats();
       renderActivity();
+      updateRowCount();
     });
 
     $('pinOnly').addEventListener('change', (event) => {
@@ -3176,11 +3162,11 @@
 
     $('clearEvents').addEventListener('click', () => {
       state.events = [];
-      state.eventCount = 0;
       state.hiddenUdp = 0;
       savePrefs();
       renderStats();
       renderActivity();
+      updateRowCount();
     });
 
     $('clearAlerts').addEventListener('click', () => {

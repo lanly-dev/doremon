@@ -286,14 +286,13 @@ already open at launch do not become open events. Later snapshots diff against
 the previous listener map; `recordEvents` adds visible opens and closes, and
 `buildSnapshot` saves once when either diff adds events.
 
-`prefsPayload` stores the newest `EVENT_LIMIT` entries under `events`, each
-with `ts`, `kind`, `proto`, `port`, `pid`, `name` and `addr`. `id` is a session
-sequence and is not stored. `loadPrefs` skips malformed entries, keeps the
-first `EVENT_LIMIT` valid items, assigns new ids and sets `eventCount` to the
-loaded count before the first render. `Clear` empties the list, resets the
-count and the hidden-UDP tally, and saves the empty list so the stored events
-are removed too. Turning on `Hide UDP churn` also saves the filtered list. The
-hidden-UDP tally is session-only.
+`prefsPayload` stores `state.events` under `events`, with `ts`, `kind`,
+`proto`, `port`, `pid`, `name` and `addr`. `loadPrefs` skips malformed entries
+and keeps the first `EVENT_LIMIT` valid items. `renderActivity` draws every
+entry, and the Events stat, tab count and header read `state.events.length`.
+`Clear` empties the list, resets the hidden-UDP tally, and saves the empty list
+so the stored events are removed too. Turning on `Hide UDP churn` also saves
+the filtered list. The hidden-UDP tally is session-only.
 
 ## Unknown listener alerts
 

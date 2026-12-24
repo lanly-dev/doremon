@@ -93,9 +93,10 @@ commit label from the running build, and tests that the tray helper adds a
 missing icon.
 
 The build embeds the resources, so the result is a single executable: copy it
-anywhere and run it. Preferences and alert history live in a `.storage` folder
-beside the executable, so keep that folder writable and expect a fresh copy to
-start with default settings. Quit Doremon first; the build overwrites `dist/`.
+anywhere and run it. Preferences, Activity events and alert history live in a
+`.storage` folder beside the executable, so keep that folder writable and
+expect a fresh copy to start with default settings. Quit Doremon first; the
+build overwrites `dist/`.
 Flags: `--clean` wipes `dist/` first, `--no-update` never touches `bin/`.
 
 ## Start with Windows
