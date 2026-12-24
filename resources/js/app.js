@@ -117,9 +117,6 @@
     showAllSockets: false,
     pinOnly: false,
     unknownOnly: false,
-    // Opt-in: alert when a process with no publisher, description or built-in
-    // explanation starts listening. Off by default.
-    alertUnknown: false,
     // Processes "Show" filter: all, apps, background or windows. A title makes
     // a row an app; otherwise the path decides between Windows and background.
     procCategory: 'all',
@@ -300,11 +297,11 @@
   }
 
   // New listeners owned by an unknown process. The check uses the same test as
-  // the Unknown filter and is opt-in. Like pinned ports, the first snapshot
+  // the Unknown filter and is always on. Like pinned ports, the first snapshot
   // only sets the baseline, so listeners already open at launch stay quiet.
   // New ports for one PID in the same snapshot make one alert.
   function checkUnknownListeners(opened, groups) {
-    if (!state.alertUnknown || !opened.length) return;
+    if (!opened.length) return;
     const groupByName = new Map();
     for (const group of groups) groupByName.set(group.name, group);
     const byPid = new Map();
@@ -2697,7 +2694,6 @@
       if ([1000, 2000, 5000].includes(prefs.interval)) state.interval = prefs.interval;
       if (typeof prefs.showAllSockets === 'boolean') state.showAllSockets = prefs.showAllSockets;
       if (typeof prefs.hideUdp === 'boolean') state.hideUdp = prefs.hideUdp;
-      if (typeof prefs.alertUnknown === 'boolean') state.alertUnknown = prefs.alertUnknown;
       if (['ports', 'processes', 'apps', 'activity', 'alerts', 'profile'].includes(prefs.tab)) state.tab = prefs.tab;
       if (typeof prefs.pinOnly === 'boolean') state.pinOnly = prefs.pinOnly;
       if (typeof prefs.unknownOnly === 'boolean') state.unknownOnly = prefs.unknownOnly;
@@ -2813,7 +2809,6 @@
       interval: state.interval,
       showAllSockets: state.showAllSockets,
       hideUdp: state.hideUdp,
-      alertUnknown: state.alertUnknown,
       tab: state.tab,
       pinOnly: state.pinOnly,
       unknownOnly: state.unknownOnly,
@@ -3150,11 +3145,6 @@
       renderActivity();
     });
 
-    $('alertUnknown').addEventListener('change', (event) => {
-      state.alertUnknown = event.target.checked;
-      savePrefs();
-    });
-
     $('pinOnly').addEventListener('change', (event) => {
       state.pinOnly = event.target.checked;
       savePrefs();
@@ -3366,7 +3356,6 @@
     $('interval').value = String(state.interval);
     $('allSockets').checked = state.showAllSockets;
     $('hideUdp').checked = state.hideUdp;
-    $('alertUnknown').checked = state.alertUnknown;
     $('pinOnly').checked = state.pinOnly;
     $('unknownOnly').checked = state.unknownOnly;
     $('procCategory').value = state.procCategory;

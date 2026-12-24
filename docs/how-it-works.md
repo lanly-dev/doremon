@@ -297,22 +297,21 @@ hidden-UDP tally is session-only.
 
 ## Unknown listener alerts
 
-The Alerts header has an opt-in `Unknown listeners` toggle, saved as
-`alertUnknown` in preferences and off by default. When it is on,
-`checkUnknownListeners(opened, groups)` in `app.js` checks listener opens (TCP
-listen or UDP bound) from each snapshot after the first. A listener qualifies
-when its process group has no description, no company and no built-in
-`GROUP_HINTS` entry — the same test as the `Unknown` filter (`isUnknownGroup`).
-The first snapshot only sets the baseline, so ports already open at launch stay
-quiet, like pinned ports.
+Unknown-listener alerts are always on; there is no toggle or preference. A
+saved `alertUnknown` value from earlier builds is ignored; the next preferences
+save drops it. `checkUnknownListeners(opened, groups)` in `app.js` checks
+listener opens (TCP listen or UDP bound) from each snapshot after the first. A
+listener qualifies when its process group has no description, no company and
+no built-in `GROUP_HINTS` entry — the same test as the `Unknown` filter
+(`isUnknownGroup`). The first snapshot only sets the baseline, so ports already
+open at launch stay quiet, like pinned ports.
 
 New ports for one PID in the same snapshot become one alert with kind
 `unknown`. Its body lists the protocols and ports, the PID and that process's
-path, or `path unavailable`. It also raises a desktop notification. The alert
-row persists like other alerts and is unread when the Alerts tab is not on
-screen, so it raises the tab badge and tray dot. The check does not repeat
-while the port stays open; a close and reopen counts as a new open. Turning
-the toggle on does not alert for listeners that are already open.
+path, or `path unavailable`. Doremon also sends a desktop notification. The
+alert row persists like other alerts and is unread when the Alerts tab is not
+on screen, so it raises the tab badge and tray dot. The check does not repeat
+while the port stays open; a close and reopen counts as a new open.
 
 ## Preferences storage
 

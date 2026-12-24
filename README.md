@@ -30,10 +30,10 @@ the decisions behind them live in [`docs/`](docs/README.md).
   path (or the number of paths), and a click opens a count graph over this
   session; hover a point for its count and time. The limit is the `Alert over`
   field; `0` turns it off.
-- **Unknown listener alerts** — turn on `Unknown listeners` in the Alerts
-  header to get a notification and an alert row when a process with no
-  publisher, description or built-in explanation starts listening. The first
-  scan sets the baseline, so ports already open at launch stay quiet.
+- **Unknown listener alerts** — always on. Doremon adds an alert row and sends
+  a notification when a process with no publisher, description or built-in
+  explanation starts listening. The first scan sets the baseline, so ports
+  already open at launch stay quiet.
 - **Alert center** — group, pinned-port and unknown-listener alerts are kept in
   the Alerts tab, newest first, and survive a restart. Unread ones mark the tab
   and the tray icon red until the Alerts tab is on screen.

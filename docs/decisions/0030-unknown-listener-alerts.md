@@ -1,7 +1,7 @@
 # 0030 Unknown listener alerts
 
 - Date: 2026-12-23
-- Status: accepted
+- Status: superseded by 0032
 
 ## Context
 
