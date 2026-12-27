@@ -1181,17 +1181,17 @@
     const list = $('eventsList');
     const events = state.events;
     const hiddenLabel = state.hiddenUdp === 1 ? '1 UDP event hidden' : state.hiddenUdp + ' UDP events hidden';
+    const showsHidden = state.hideUdp && state.hiddenUdp > 0;
     $('eventsEmpty').classList.toggle('hidden', events.length > 0);
-    $('eventsEmpty').textContent =
-      state.hideUdp && state.hiddenUdp > 0
-        ? 'No visible port events. ' + hiddenLabel + ' by the filter.'
-        : 'No port events yet.';
+    $('eventsEmpty').textContent = showsHidden
+      ? 'No visible port events. ' + hiddenLabel + ' by the filter.'
+      : 'No port events yet.';
     const eventLabel = events.length === 1 ? ' event' : ' events';
     let summary = events.length
       ? events.length + eventLabel + ' · up to ' + EVENT_LIMIT + ' saved across restarts'
       : 'Ports that open and close while Doremon runs show up here. Up to ' + EVENT_LIMIT + ' events stay across restarts.';
     // Keep the filter's effect visible, not just its checkbox.
-    if (state.hideUdp) summary += ' · ' + hiddenLabel;
+    if (showsHidden) summary += ' · ' + hiddenLabel;
     $('activitySummary').textContent = summary;
 
     list.innerHTML = events
